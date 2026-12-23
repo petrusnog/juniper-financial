@@ -1,1 +1,48 @@
 # juniper-financial
+
+Controle financeiro pessoal (MVP): receitas e despesas por mês, gastos fixos recorrentes com marcação de pago, metas mensais por categoria e **exportação/importação completa da base**. Visual alinhado ao tema padrão do [juniper-work](https://github.com/petrusnog/juniper-work) (verdes pastel sobre fundo escuro, marca `> juniper-financial_` com cursor piscando).
+
+JS puro, sem build e sem dependências: `index.html`, `style.css`, `app.js`.
+
+## Rodar localmente
+
+```bash
+python3 -m http.server 8080   # depois abra http://127.0.0.1:8080
+```
+
+Também funciona abrindo `index.html` direto no navegador. Sem o banco do artefato Claude, os dados ficam no `localStorage` do navegador (chave `fin-v1`), então **exporte backups com frequência** (aba Dados).
+
+## Funcionalidades
+
+- **Mês:** KPIs (receitas, despesas, saldo, a pagar/a receber), novo lançamento, tabela do mês, gastos por categoria com meta editável (amarelo a 80%, vermelho acima da meta).
+- **Fixos:** cadastro de despesas/receitas recorrentes (descrição, valor, categoria, dia). O lançamento do mês é criado ao abrir o mês, uma vez por fixo e por mês (id determinístico `r_<fixo>_<AAAA-MM>`). Cada um pode ser marcado como pago/recebido, ter o valor ajustado só naquele mês ou ser excluído só naquele mês.
+- **Dados:** exportar JSON (base completa), exportar CSV (lançamentos, abre em planilha), copiar JSON e importar backup JSON (mescla por id, nada é apagado).
+
+## Formato do backup (schema 1)
+
+```json
+{
+  "app": "juniper-financial",
+  "schema": 1,
+  "exportedAt": "2026-12-23T12:00:00.000Z",
+  "transactions": [
+    { "id": "…", "type": "expense|income", "amount": 180000, "category": "Moradia",
+      "desc": "Aluguel", "date": "2026-12-05",
+      "recId": "…", "ym": "2026-12", "paid": false, "skipped": false }
+  ],
+  "budgets":   [ { "category": "Mercado", "value": 120000 } ],
+  "recurring": [ { "id": "…", "type": "expense", "amount": 180000, "day": 5,
+                   "category": "Moradia", "desc": "Aluguel", "start": "2026-12" } ]
+}
+```
+
+Valores em **centavos** (inteiros). `recId`, `ym`, `paid` e `skipped` só aparecem em lançamentos gerados por fixos; `skipped: true` marca um lançamento de fixo excluído naquele mês (para não ser gerado de novo). O CSV tem as colunas `data,tipo,categoria,descricao,valor,status,fixo_id`.
+
+## Migrar para outro backend (ex.: VPC)
+
+Todo acesso a dados passa pelo bloco `storage` de `app.js`, com a interface:
+`watch(cb)`, `add`, `put`, `update`, `remove`, `setBudget`, `addRec`, `removeRec`, `restore`. `cb(transactions, budgets, recurring, fresh)` é chamado a cada mudança. Para usar uma API própria, implemente essa interface com `fetch` e retorne-a no lugar de `localStore()`. Para levar os dados, exporte o JSON e importe no novo backend com `restore`.
+
+## Hospedagem como artefato Claude
+
+O mesmo código roda como artefato Claude com as capacidades `db`, `user` e `downloads` declaradas; nesse caso os dados ficam na área privada do usuário no banco do artefato e a exportação usa o salvamento de arquivos da plataforma.
