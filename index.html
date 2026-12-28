@@ -116,7 +116,7 @@
           <p class="hint">O JSON contém lançamentos, metas e fixos, e serve para backup e migração. O CSV abre em planilha.</p>
         </div>
         <div class="card">
-          <h2 class="sec">Importar backup</h2>
+          <h2 class="sec">Restaurar backup (JSON)</h2>
           <input id="imp-file" type="file" accept="application/json,.json">
           <div id="imp-panel" class="note" hidden>
             <div id="imp-sum"></div>
@@ -124,6 +124,29 @@
           </div>
           <div id="imp-msg" class="note" hidden></div>
           <p class="hint">Registros com o mesmo id são sobrescritos; os demais são mantidos. Nada é apagado.</p>
+        </div>
+        <div class="card">
+          <h2 class="sec">Importar extrato bancário (CSV ou OFX)</h2>
+          <input id="bk-file" type="file" accept=".csv,.ofx,.txt,text/csv">
+          <div id="bk-panel" hidden>
+            <div id="bk-cols" class="maps">
+              <label>Data<select id="bk-date"></select></label>
+              <label>Descrição<select id="bk-desc"></select></label>
+              <label>Valor<select id="bk-amount"></select></label>
+              <label>Tipo (opcional)<select id="bk-type"></select></label>
+              <label>Categoria (opcional)<select id="bk-cat"></select></label>
+              <label class="chk"><input type="checkbox" id="bk-invert"> Inverter sinais (despesas vêm positivas)</label>
+            </div>
+            <div class="maps">
+              <label>Categoria padrão das despesas<select id="bk-defexp"></select></label>
+              <label>Categoria padrão das receitas<select id="bk-definc"></select></label>
+            </div>
+            <div id="bk-sum" class="note"></div>
+            <div class="tablewrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th class="num">Valor</th><th>Situação</th></tr></thead><tbody id="bk-prev"></tbody></table></div>
+            <div class="actions"><button id="bk-ok" disabled>Importar novos lançamentos</button><button id="bk-cancel" class="ghost">Cancelar</button></div>
+          </div>
+          <div id="bk-msg" class="note" hidden></div>
+          <p class="hint">Aceita CSV (separador vírgula, ponto e vírgula ou tab; datas dd/mm/aaaa ou aaaa-mm-dd; valores como 1.234,56 ou 1234.56) e OFX. Reimportar o mesmo arquivo não duplica lançamentos. Lançamentos digitados à mão não são comparados.</p>
         </div>
       </div>
       <div class="card">

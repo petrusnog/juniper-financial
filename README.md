@@ -4,6 +4,10 @@ Controle financeiro pessoal (MVP): receitas e despesas por mês, gastos fixos re
 
 JS puro, sem build e sem dependências: `index.html`, `style.css`, `app.js`.
 
+## Deploy
+
+Guia passo a passo para um VPS Contabo (Caddy + HTTPS + senha): [docs/DEPLOY-CONTABO.md](docs/DEPLOY-CONTABO.md).
+
 ## Rodar localmente
 
 ```bash
@@ -16,7 +20,7 @@ Também funciona abrindo `index.html` direto no navegador. Sem o banco do artefa
 
 - **Mês:** KPIs (receitas, despesas, saldo, a pagar/a receber), novo lançamento, tabela do mês, gastos por categoria com meta editável (amarelo a 80%, vermelho acima da meta).
 - **Fixos:** cadastro de despesas/receitas recorrentes (descrição, valor, categoria, dia). O lançamento do mês é criado ao abrir o mês, uma vez por fixo e por mês (id determinístico `r_<fixo>_<AAAA-MM>`). Cada um pode ser marcado como pago/recebido, ter o valor ajustado só naquele mês ou ser excluído só naquele mês.
-- **Dados:** exportar JSON (base completa), exportar CSV (lançamentos, abre em planilha), copiar JSON e importar backup JSON (mescla por id, nada é apagado).
+- **Dados:** importar extrato bancário (CSV ou OFX, com mapeamento de colunas, prévia e sem duplicar ao reimportar), exportar JSON (base completa), exportar CSV (lançamentos, abre em planilha), copiar JSON e importar backup JSON (mescla por id, nada é apagado).
 
 ## Formato do backup (schema 1)
 

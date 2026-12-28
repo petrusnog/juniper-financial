@@ -1,0 +1,19 @@
+# /etc/caddy/Caddyfile  — troque o domínio e o hash da senha.
+# Gere o hash com:  caddy hash-password
+financeiro.seudominio.com {
+	root * /var/www/juniper-financial
+	encode gzip
+	file_server
+
+	# Acesso protegido por usuário e senha (o app não tem login próprio).
+	basic_auth {
+		petrus COLE_AQUI_O_HASH_GERADO
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
+	}
+}

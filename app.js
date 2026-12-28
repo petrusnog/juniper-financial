@@ -109,6 +109,7 @@ function generate() {
 function render() {
   generate();
   renderMes(); renderFixos(); renderDados();
+  if (typeof bankRender === "function" && typeof bank !== "undefined" && bank) bankRender();
 }
 
 function renderMes() {
@@ -287,6 +288,178 @@ $("imp-ok").onclick = async () => {
   note("imp-msg", "Importando…");
   try { await store.restore(p); note("imp-msg", `Importação concluída: ${p.tx.length} lançamentos, ${Object.keys(p.b).length} metas, ${p.r.length} fixos.`, "okk"); }
   catch (err) { note("imp-msg", "Falha ao importar: " + (err && err.message || err), "err"); }
+};
+
+
+/* ====================== importar extrato bancário (CSV / OFX) ====================== */
+let bank = null;
+const norm = s => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+function decode(buf) {
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+  catch (e) { return new TextDecoder("windows-1252").decode(buf); }   // extratos antigos costumam vir em latin1
+}
+function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, "0"); }
+function mkDate(y, m, d) {
+  y = +y; m = +m; d = +d;
+  const t = new Date(y, m - 1, d);
+  return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d && y >= 1990 && y <= 2100 ? y + "-" + pad(m) + "-" + pad(d) : null;
+}
+function parseDate(s) {
+  s = String(s == null ? "" : s).trim(); let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return mkDate(m[1], m[2], m[3]);
+  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/))) return mkDate(m[3].length === 2 ? "20" + m[3] : m[3], m[2], m[1]);
+  if ((m = s.match(/^(\d{4})(\d{2})(\d{2})/))) return mkDate(m[1], m[2], m[3]);   // OFX: 20261223120000
+  return null;
+}
+function parseAmount(s) {                                  // devolve centavos (com sinal) ou NaN
+  s = String(s == null ? "" : s).trim().replace(/R\$|\s|\u00a0/g, "");
+  if (!s) return NaN;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  if (s.endsWith("-")) { neg = true; s = s.slice(0, -1); }
+  if (s.startsWith("-")) { neg = true; s = s.slice(1); } else if (s.startsWith("+")) s = s.slice(1);
+  const lc = s.lastIndexOf(","), ld = s.lastIndexOf(".");
+  if (lc > ld) s = s.replace(/\./g, "").replace(",", ".");
+  else if (ld > lc) { if (lc >= 0) s = s.replace(/,/g, ""); else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, ""); }
+  if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
+  const v = Math.round(parseFloat(s) * 100);
+  return neg ? -v : v;
+}
+function csvRows(text, d) {
+  const rows = []; let row = [], cell = "", q = false;
+  const endRow = () => { row.push(cell); cell = ""; if (row.some(x => x.trim() !== "")) rows.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === d) { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; endRow(); }
+    else cell += c;
+  }
+  endRow();
+  return rows;
+}
+function detectDelim(text) {
+  const line = text.split(/\r?\n/).find(l => l.trim()) || "";
+  return [";", "\t", ","].map(d => [d, line.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+}
+function parseOfx(text) {
+  const out = []; let skipped = 0;
+  for (const m of text.matchAll(/<STMTTRN>([\s\S]*?)(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>|$)/gi)) {
+    const g = t => { const r = new RegExp("<" + t + ">([^<\\r\\n]*)", "i").exec(m[1]); return r ? r[1].trim() : ""; };
+    const date = parseDate(g("DTPOSTED")), amt = parseAmount(g("TRNAMT"));
+    if (!date || !Number.isFinite(amt) || amt === 0) { skipped++; continue; }
+    out.push({ date, type: amt < 0 ? "expense" : "income", amount: Math.abs(amt), desc: (g("MEMO") || g("NAME")).slice(0, 80), cat: "", fid: g("FITID") });
+  }
+  return { entries: out, skipped };
+}
+function guessColumns(head, data) {
+  const nh = head.map(norm), find = (re, not) => nh.findIndex((h, i) => re.test(h) && !(not || []).includes(i));
+  const date = find(/^(data|date|dt)|data/);
+  const amount = find(/valor|amount|value|quantia/, [date]);
+  const type = find(/^(tipo|type|natureza|d\/c|dc|credito\/debito)/, [date, amount]);
+  const cat = find(/categor/, [date, amount, type]);
+  const desc = find(/descr|histor|lancamento|memo|estabelec|detalhe|title|name/, [date, amount, type, cat]);
+  const sample = i => data.slice(0, 8).map(r => r[i] || "").filter(x => x.trim());
+  const ok = (i, f) => { const s = sample(i); return s.length > 0 && s.filter(f).length >= s.length * .6; };
+  const gd = date >= 0 ? date : head.findIndex((_, i) => ok(i, x => !!parseDate(x)));
+  const ga = amount >= 0 ? amount : head.findIndex((_, i) => i !== gd && ok(i, x => Number.isFinite(parseAmount(x)) && !parseDate(x)));
+  const gx = desc >= 0 ? desc : head.findIndex((_, i) => i !== gd && i !== ga && i !== type && i !== cat);
+  return { date: gd, desc: gx, amount: ga, type, cat };
+}
+function fillSelect(sel, head, idx, optional) {
+  sel.textContent = "";
+  if (optional) sel.append(el("option", { value: "-1" }, "— nenhuma —"));
+  head.forEach((h, i) => sel.append(el("option", { value: String(i) }, (h || "").trim() || "Coluna " + (i + 1))));
+  sel.value = String(idx);
+  if (sel.value !== String(idx)) sel.value = optional ? "-1" : "0";
+}
+function bankEntries() {
+  const defExp = $("bk-defexp").value, defInc = $("bk-definc").value;
+  let entries = [], skipped = 0;
+  if (bank.kind === "ofx") { entries = bank.entries.map(e => ({ ...e })); skipped = bank.skipped; }
+  else {
+    const map = { date: +$("bk-date").value, desc: +$("bk-desc").value, amount: +$("bk-amount").value, type: +$("bk-type").value, cat: +$("bk-cat").value };
+    const invert = $("bk-invert").checked;
+    for (const r of bank.rows) {
+      const date = parseDate(r[map.date]), raw = parseAmount(r[map.amount]);
+      if (!date || !Number.isFinite(raw) || raw === 0) { skipped++; continue; }
+      let type = null;
+      if (map.type >= 0) { const t = norm(r[map.type]); type = /cred|receita|entrada|income|deposito|^c$/.test(t) ? "income" : /deb|despesa|saida|expense|saque|^d$/.test(t) ? "expense" : null; }
+      if (!type) type = ((raw < 0) !== invert) ? "expense" : "income";
+      entries.push({ date, type, amount: Math.abs(raw), desc: map.desc >= 0 ? String(r[map.desc] || "").trim().slice(0, 80) : "", cat: map.cat >= 0 ? String(r[map.cat] || "") : "", fid: "" });
+    }
+  }
+  if (entries.length > 5000) { skipped += entries.length - 5000; entries = entries.slice(0, 5000); }
+  const seen = {};
+  entries.forEach(e => {
+    const list = e.type === "income" ? INC : EXP;
+    e.category = list.find(c => norm(c) === norm(e.cat)) || (e.type === "income" ? defInc : defExp);
+    const k = e.fid ? "f|" + e.fid : [e.date, e.type, e.amount, norm(e.desc)].join("|");
+    const n = seen[k] = (seen[k] || 0) + 1;
+    e.id = "i_" + fnv(k) + (n > 1 ? "-" + n : "");
+  });
+  return { entries, skipped };
+}
+function bankRender() {
+  if (!bank) return;
+  const { entries, skipped } = bankEntries(), have = new Set(txs.map(t => t.id));
+  bank.items = entries.filter(e => !have.has(e.id));
+  const dup = entries.length - bank.items.length;
+  const inc = bank.items.filter(e => e.type === "income").reduce((s, e) => s + e.amount, 0), exp = bank.items.filter(e => e.type === "expense").reduce((s, e) => s + e.amount, 0);
+  $("bk-sum").textContent = `${bank.items.length} novos (receitas ${brl(inc)} · despesas ${brl(exp)}), ${dup} já importados, ${skipped} linhas ignoradas (data ou valor inválido).`;
+  const P = $("bk-prev"); P.textContent = "";
+  entries.slice(0, 10).forEach(e => P.append(el("tr", {},
+    el("td", {}, e.date.split("-").reverse().join("/")), el("td", { class: "ellip" }, e.desc || e.category),
+    el("td", {}, e.type === "income" ? "receita" : "despesa"),
+    el("td", { class: "num" }, el("b", { class: e.type === "income" ? "ok" : "bad" }, brl(e.amount))),
+    el("td", {}, have.has(e.id) ? el("span", { class: "pill" }, "já importado") : el("span", { class: "pill ok" }, "novo")))));
+  $("bk-ok").disabled = !(loaded && fresh) || bank.items.length === 0;
+}
+function bankReset() { bank = null; $("bk-panel").hidden = true; $("bk-file").value = ""; }
+$("bk-file").onchange = async e => {
+  const f = e.target.files[0]; bank = null; $("bk-panel").hidden = true; note("bk-msg", "");
+  if (!f) return;
+  if (f.size > 5 * 1024 * 1024) return note("bk-msg", "Arquivo grande demais (limite 5 MB).", "err");
+  try {
+    const text = decode(await f.arrayBuffer());
+    if (/<STMTTRN>/i.test(text)) {
+      const o = parseOfx(text);
+      if (!o.entries.length) return note("bk-msg", "Nenhuma transação válida encontrada no OFX.", "err");
+      bank = { kind: "ofx", entries: o.entries, skipped: o.skipped };
+      $("bk-cols").hidden = true;
+    } else {
+      const rows = csvRows(text, detectDelim(text));
+      const len = {}; rows.forEach(r => len[r.length] = (len[r.length] || 0) + 1);
+      const mode = +Object.entries(len).sort((a, b) => b[1] - a[1])[0][0];
+      const hi = rows.findIndex(r => r.length === mode);
+      if (!rows.length || mode < 2) return note("bk-msg", "Não consegui reconhecer colunas neste CSV.", "err");
+      const head = rows[hi], data = rows.slice(hi + 1);
+      if (!data.length) return note("bk-msg", "O CSV não tem linhas de dados.", "err");
+      const g = guessColumns(head, data);
+      bank = { kind: "csv", rows: data };
+      fillSelect($("bk-date"), head, g.date, false); fillSelect($("bk-desc"), head, g.desc, true); fillSelect($("bk-amount"), head, g.amount, false);
+      fillSelect($("bk-type"), head, g.type, true); fillSelect($("bk-cat"), head, g.cat, true);
+      $("bk-invert").checked = false; $("bk-cols").hidden = false;
+    }
+    fillCats($("bk-defexp"), "expense"); fillCats($("bk-definc"), "income");
+    $("bk-defexp").value = "Outros"; $("bk-definc").value = "Outros";
+    $("bk-panel").hidden = false; bankRender();
+  } catch (err) { note("bk-msg", "Não foi possível ler o arquivo.", "err"); }
+};
+["bk-date", "bk-desc", "bk-amount", "bk-type", "bk-cat", "bk-invert", "bk-defexp", "bk-definc"].forEach(id => $(id).onchange = bankRender);
+$("bk-cancel").onclick = bankReset;
+$("bk-ok").onclick = async () => {
+  if (!bank || !store || !bank.items.length) return;
+  const tx = bank.items.map(({ id, type, amount, category, desc, date }) => cleanTx({ id, type, amount, category, desc, date })).filter(Boolean);
+  bankReset(); note("bk-msg", "Importando…");
+  try {
+    await store.restore({ tx, b: {}, r: [] });
+    const last = tx.map(t => t.date).sort().pop();
+    if (last) cur = { y: +last.slice(0, 4), m: +last.slice(5, 7) - 1 };
+    note("bk-msg", `${tx.length} lançamentos importados. O mês ${last.slice(5, 7)}/${last.slice(0, 4)} está aberto na aba Mês.`, "okk");
+    render();
+  } catch (err) { note("bk-msg", "Falha ao importar: " + (err && err.message || err), "err"); }
 };
 
 /* ====================== formulários e navegação ====================== */
