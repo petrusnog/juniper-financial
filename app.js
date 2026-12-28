@@ -2,12 +2,18 @@
 /* juniper-financial — finanças pessoais. JS puro, sem build.
    Armazenamento: banco do artefato Claude (se existir) ou localStorage do navegador.
    Para migrar para outro backend (ex.: VPC), troque só o bloco "storage" por uma implementação
-   da mesma interface (watch, add, put, update, remove, setBudget, addRec, removeRec, restore). */
+   da mesma interface (watch, add, put, update, remove, setBudget, addRec, removeRec, restore, addCat, removeCat). */
 
 const APP = "juniper-financial", SCHEMA = 1;
 const EXP = ["Moradia", "Mercado", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Outros"];
 const INC = ["Salário", "Extra", "Investimentos", "Outros"];
-const TABS = ["mes", "fixos", "dados"];
+const NAME = /^[\p{L}\p{N} _-]{1,30}$/u;          // nomes de categoria (também usados como id de meta)
+let customCats = [];                                // categorias cadastradas pelo usuário: { id, type, name }
+const catList = type => {
+  const base = type === "income" ? INC : EXP;
+  return base.concat(customCats.filter(c => c.type === type && !base.includes(c.name)).map(c => c.name).sort((a, b) => a.localeCompare(b, "pt-BR")));
+};
+const TABS = ["mes", "fixos", "categorias", "dados"];
 
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, "0");
@@ -33,10 +39,10 @@ const key = () => cur.y + "-" + pad(cur.m + 1);
 /* ====================== storage ====================== */
 function localStore() {
   const K = "fin-v1";
-  const load = () => { try { const d = JSON.parse(localStorage.getItem(K)) || {}; return { tx: d.tx || [], b: d.b || {}, r: d.r || [] }; } catch (e) { return { tx: [], b: {}, r: [] }; } };
+  const load = () => { try { const d = JSON.parse(localStorage.getItem(K)) || {}; return { tx: d.tx || [], b: d.b || {}, r: d.r || [], c: d.c || [] }; } catch (e) { return { tx: [], b: {}, r: [], c: [] }; } };
   const save = d => { try { localStorage.setItem(K, JSON.stringify(d)); } catch (e) {} };
   let cb = null;
-  const emit = () => { const d = load(); cb && cb(d.tx, d.b, d.r, true); };
+  const emit = () => { const d = load(); cb && cb(d.tx, d.b, d.r, d.c, true); };
   const mut = f => { const d = load(); f(d); save(d); emit(); };
   const merge = (arr, items) => items.forEach(x => { const i = arr.findIndex(y => y.id === x.id); if (i < 0) arr.push(x); else arr[i] = x; });
   return {
@@ -50,7 +56,9 @@ function localStore() {
     setBudget(c, v) { mut(d => { if (v > 0) d.b[c] = v; else delete d.b[c]; }); },
     addRec(r) { mut(d => { d.r.push({ ...r, id: uid("r") }); }); },
     removeRec(id) { mut(d => { d.r = d.r.filter(x => x.id !== id); }); },
-    restore({ tx, b, r }) { mut(d => { merge(d.tx, tx); merge(d.r, r); Object.assign(d.b, b); }); }
+    addCat(c) { mut(d => { d.c.push({ ...c, id: uid("c") }); }); },
+    removeCat(id) { mut(d => { d.c = d.c.filter(x => x.id !== id); }); },
+    restore({ tx, b, r, c }) { mut(d => { merge(d.tx, tx); merge(d.r, r); merge(d.c, c || []); Object.assign(d.b, b); }); }
   };
 }
 
@@ -59,10 +67,10 @@ async function dbStore() {
   const db = await claude.use("db"), user = await claude.use("user");
   if (!db || !user) return null;
   const id = await user.id(), base = "data/users/" + id;
-  const txc = db.collection(base), bc = db.collection(base + "/lists/budgets"), rc = db.collection(base + "/lists/recurring");
-  let T = [], B = {}, R = [], cb = null, fr = false;
-  const got = { t: 0, b: 0, r: 0 };
-  const emit = () => { if (got.t && got.b && got.r && cb) cb(T, B, R, fr); };
+  const txc = db.collection(base), bc = db.collection(base + "/lists/budgets"), rc = db.collection(base + "/lists/recurring"), cc = db.collection(base + "/lists/categories");
+  let T = [], B = {}, R = [], C = [], cb = null, fr = false;
+  const got = { t: 0, b: 0, r: 0, c: 0 };
+  const emit = () => { if (got.t && got.b && got.r && got.c && cb) cb(T, B, R, C, fr); };
   const body = o => { const { id: _, ...rest } = o; return rest; };
   return {
     kind: "db", label: "salvo na sua conta (privado)",
@@ -72,6 +80,7 @@ async function dbStore() {
       txc.onSnapshot(s => { T = s.docs.map(d => ({ ...d.data(), id: d.id })); got.t = 1; fr = !s.metadata.fromCache; emit(); });
       bc.onSnapshot(s => { B = {}; s.docs.forEach(d => B[d.id] = d.data().value); got.b = 1; emit(); });
       rc.onSnapshot(s => { R = s.docs.map(d => ({ ...d.data(), id: d.id })); got.r = 1; emit(); });
+      cc.onSnapshot(s => { C = s.docs.map(d => ({ ...d.data(), id: d.id })); got.c = 1; emit(); });
     },
     add(t) { return txc.doc(uid("t")).set(t); },
     put(id, t) { return txc.doc(id).set(t); },
@@ -80,11 +89,14 @@ async function dbStore() {
     setBudget(c, v) { const r = bc.doc(c); return v > 0 ? r.set({ value: v }) : r.delete(); },
     addRec(r) { return rc.doc(uid("r")).set(r); },
     removeRec(id) { return rc.doc(id).delete(); },
-    async restore({ tx, b, r }) {
+    addCat(c) { return cc.doc(uid("c")).set(c); },
+    removeCat(id) { return cc.doc(id).delete(); },
+    async restore({ tx, b, r, c }) {
       const jobs = [
         ...tx.map(t => () => txc.doc(t.id).set(body(t))),
         ...Object.entries(b).map(([c, v]) => () => bc.doc(c).set({ value: v })),
-        ...r.map(x => () => rc.doc(x.id).set(body(x)))
+        ...r.map(x => () => rc.doc(x.id).set(body(x))),
+        ...(c || []).map(x => () => cc.doc(x.id).set(body(x)))
       ];
       for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
     }
@@ -108,7 +120,8 @@ function generate() {
 /* ====================== render ====================== */
 function render() {
   generate();
-  renderMes(); renderFixos(); renderDados();
+  refreshCatSelects();
+  renderMes(); renderFixos(); renderCategorias(); renderDados();
   if (typeof bankRender === "function" && typeof bank !== "undefined" && bank) bankRender();
 }
 
@@ -153,7 +166,8 @@ function renderMes() {
   });
 
   const C = $("cats"); C.textContent = "";
-  EXP.forEach(c => {
+  const orphans = [...new Set(list.filter(t => t.type === "expense").map(t => t.category))].filter(c => !catList("expense").includes(c));
+  catList("expense").concat(orphans).forEach(c => {
     const spent = list.filter(t => t.type === "expense" && t.category === c).reduce((s, t) => s + t.amount, 0);
     const lim = budgets[c] || 0;
     const pct = lim ? Math.min(100, spent / lim * 100) : (exp ? spent / exp * 100 : 0);
@@ -185,7 +199,7 @@ function renderFixos() {
 
 function renderDados() {
   const n = txs.filter(t => !t.skipped).length;
-  $("counts").textContent = loaded ? `${n} lançamentos · ${Object.keys(budgets).length} metas · ${recs.length} fixos` + (fresh ? "" : " (ainda sincronizando…)") : "carregando…";
+  $("counts").textContent = loaded ? `${n} lançamentos · ${Object.keys(budgets).length} metas · ${recs.length} fixos · ${customCats.length} categorias` + (fresh ? "" : " (ainda sincronizando…)") : "carregando…";
   ["ex-json", "ex-csv", "ex-copy"].forEach(id => $(id).disabled = !loaded);
   $("where").textContent = store ? store.where : "";
 }
@@ -196,7 +210,8 @@ function snapshot() {
     app: APP, schema: SCHEMA, exportedAt: new Date().toISOString(),
     transactions: txs.map(t => ({ ...t })).sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.id.localeCompare(b.id)),
     budgets: Object.entries(budgets).map(([category, value]) => ({ category, value })),
-    recurring: recs.map(r => ({ ...r })).sort((a, b) => a.id.localeCompare(b.id))
+    recurring: recs.map(r => ({ ...r })).sort((a, b) => a.id.localeCompare(b.id)),
+    categories: customCats.map(c => ({ ...c })).sort((a, b) => a.id.localeCompare(b.id))
   };
 }
 const csvCell = v => {
@@ -259,17 +274,21 @@ function cleanRec(x) {
   if (!Number.isInteger(x.day) || x.day < 1 || x.day > 31 || !YM.test(x.start || "")) return null;
   return { id: x.id, type: x.type, amount: x.amount, day: x.day, category: str(x.category, 40) || "Outros", desc: str(x.desc, 80), start: x.start };
 }
+function cleanCat(x) {
+  if (!x || !ID.test(x.id) || !["income", "expense"].includes(x.type) || typeof x.name !== "string" || !NAME.test(x.name)) return null;
+  return { id: x.id, type: x.type, name: x.name };
+}
 function parseBackup(text) {
   let d; try { d = JSON.parse(text); } catch (e) { throw new Error("O arquivo não é um JSON válido."); }
   if (!d || d.app !== APP) throw new Error("Este arquivo não é um backup do juniper-financial.");
   if (d.schema !== SCHEMA) throw new Error("Versão de schema não suportada: " + d.schema);
   let bad = 0;
   const pick = (arr, f) => (Array.isArray(arr) ? arr : []).map(f).filter(x => { if (!x) bad++; return x; });
-  const tx = pick(d.transactions, cleanTx), r = pick(d.recurring, cleanRec), b = {};
+  const tx = pick(d.transactions, cleanTx), r = pick(d.recurring, cleanRec), c = pick(d.categories, cleanCat), b = {};
   (Array.isArray(d.budgets) ? d.budgets : []).forEach(x => {
-    if (x && EXP.includes(x.category) && Number.isInteger(x.value) && x.value > 0) b[x.category] = x.value; else bad++;
+    if (x && typeof x.category === "string" && NAME.test(x.category) && Number.isInteger(x.value) && x.value > 0) b[x.category] = x.value; else bad++;
   });
-  return { tx, b, r, bad };
+  return { tx, b, r, c, bad };
 }
 $("imp-file").onchange = async e => {
   const f = e.target.files[0]; pending = null; $("imp-panel").hidden = true; note("imp-msg", "");
@@ -277,7 +296,7 @@ $("imp-file").onchange = async e => {
   if (f.size > 20 * 1024 * 1024) return note("imp-msg", "Arquivo grande demais (limite 20 MB).", "err");
   try {
     pending = parseBackup(await f.text());
-    $("imp-sum").textContent = `Encontrados: ${pending.tx.length} lançamentos, ${Object.keys(pending.b).length} metas, ${pending.r.length} fixos` + (pending.bad ? ` (${pending.bad} registros inválidos serão ignorados)` : "") + ". Registros com o mesmo id serão sobrescritos.";
+    $("imp-sum").textContent = `Encontrados: ${pending.tx.length} lançamentos, ${Object.keys(pending.b).length} metas, ${pending.r.length} fixos, ${pending.c.length} categorias` + (pending.bad ? ` (${pending.bad} registros inválidos serão ignorados)` : "") + ". Registros com o mesmo id serão sobrescritos.";
     $("imp-panel").hidden = false;
   } catch (err) { note("imp-msg", err.message, "err"); }
 };
@@ -286,7 +305,7 @@ $("imp-ok").onclick = async () => {
   if (!pending || !store) return;
   const p = pending; pending = null; $("imp-panel").hidden = true; $("imp-file").value = "";
   note("imp-msg", "Importando…");
-  try { await store.restore(p); note("imp-msg", `Importação concluída: ${p.tx.length} lançamentos, ${Object.keys(p.b).length} metas, ${p.r.length} fixos.`, "okk"); }
+  try { await store.restore(p); note("imp-msg", `Importação concluída: ${p.tx.length} lançamentos, ${Object.keys(p.b).length} metas, ${p.r.length} fixos, ${p.c.length} categorias.`, "okk"); }
   catch (err) { note("imp-msg", "Falha ao importar: " + (err && err.message || err), "err"); }
 };
 
@@ -393,7 +412,7 @@ function bankEntries() {
   if (entries.length > 5000) { skipped += entries.length - 5000; entries = entries.slice(0, 5000); }
   const seen = {};
   entries.forEach(e => {
-    const list = e.type === "income" ? INC : EXP;
+    const list = catList(e.type);
     e.category = list.find(c => norm(c) === norm(e.cat)) || (e.type === "income" ? defInc : defExp);
     const k = e.fid ? "f|" + e.fid : [e.date, e.type, e.amount, norm(e.desc)].join("|");
     const n = seen[k] = (seen[k] || 0) + 1;
@@ -454,7 +473,7 @@ $("bk-ok").onclick = async () => {
   const tx = bank.items.map(({ id, type, amount, category, desc, date }) => cleanTx({ id, type, amount, category, desc, date })).filter(Boolean);
   bankReset(); note("bk-msg", "Importando…");
   try {
-    await store.restore({ tx, b: {}, r: [] });
+    await store.restore({ tx, b: {}, r: [], c: [] });
     const last = tx.map(t => t.date).sort().pop();
     if (last) cur = { y: +last.slice(0, 4), m: +last.slice(5, 7) - 1 };
     note("bk-msg", `${tx.length} lançamentos importados. O mês ${last.slice(5, 7)}/${last.slice(0, 4)} está aberto na aba Mês.`, "okk");
@@ -462,10 +481,50 @@ $("bk-ok").onclick = async () => {
   } catch (err) { note("bk-msg", "Falha ao importar: " + (err && err.message || err), "err"); }
 };
 
+/* ====================== categorias ====================== */
+function renderCategorias() {
+  const used = {};
+  txs.filter(t => !t.skipped).forEach(t => { const k = t.type + "|" + t.category; used[k] = (used[k] || 0) + 1; });
+  [["expense", "cat-exp", EXP], ["income", "cat-inc", INC]].forEach(([type, id, defs]) => {
+    const B = $(id); B.textContent = "";
+    catList(type).forEach(name => {
+      const custom = defs.includes(name) ? null : customCats.find(c => c.type === type && c.name === name);
+      const n = used[type + "|" + name] || 0;
+      let x = "";
+      if (custom) {
+        x = el("button", { class: "x", title: "Excluir categoria", "aria-label": "Excluir " + name }, "✕");
+        x.onclick = async () => {
+          await store.removeCat(custom.id);
+          note("c-msg", n === 1 ? "Categoria excluída. O lançamento que a usava mantém o nome." : n ? `Categoria excluída. Os ${n} lançamentos que a usavam mantêm o nome.` : "Categoria excluída.", "okk");
+        };
+      }
+      B.append(el("tr", {}, el("td", {}, name + " ", custom ? "" : el("span", { class: "pill" }, "padrão")), el("td", { class: "num" }, String(n)), el("td", {}, x)));
+    });
+  });
+}
+$("cf").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("c-name").value.trim().replace(/\s+/g, " "), type = $("c-type").value;
+  if (!store) return;
+  if (!NAME.test(name)) return note("c-msg", "Use de 1 a 30 caracteres: letras, números, espaço, hífen ou sublinhado.", "err");
+  if (catList(type).some(c => norm(c) === norm(name))) return note("c-msg", "Já existe uma categoria com esse nome.", "err");
+  await store.addCat({ type, name });
+  $("c-name").value = ""; note("c-msg", "Categoria adicionada.", "okk");
+};
+
 /* ====================== formulários e navegação ====================== */
 function fillCats(sel, type) {
+  const list = catList(type), k = list.join("|");
+  if (sel.dataset.k === k) return;                  // lista igual: não mexe (preserva dropdown aberto)
+  const prev = sel.value;
   sel.textContent = "";
-  (type === "income" ? INC : EXP).forEach(c => sel.append(el("option", {}, c)));
+  list.forEach(c => sel.append(el("option", {}, c)));
+  sel.dataset.k = k;
+  if (list.includes(prev)) sel.value = prev;
+}
+function refreshCatSelects() {
+  fillCats($("cat"), typeNow()); fillCats($("r-cat"), $("r-type").value);
+  fillCats($("bk-defexp"), "expense"); fillCats($("bk-definc"), "income");
 }
 const typeNow = () => document.querySelector("input[name=type]:checked").value;
 document.querySelectorAll("input[name=type]").forEach(r => r.onchange = () => fillCats($("cat"), typeNow()));
@@ -507,5 +566,5 @@ route(); render();
   try { s = await Promise.race([dbStore(), new Promise(r => setTimeout(() => r(null), 10000))]); } catch (e) {}
   store = s || localStore();
   $("status").textContent = store.label;
-  store.watch((t, b, r, f) => { txs = t; budgets = b; recs = r; fresh = f; loaded = true; render(); });
+  store.watch((t, b, r, c, f) => { txs = t; budgets = b; recs = r; customCats = c; fresh = f; loaded = true; render(); });
 })();

@@ -16,6 +16,7 @@
   <nav id="tabs">
     <a href="#mes" data-tab="mes">Mês</a>
     <a href="#fixos" data-tab="fixos">Fixos</a>
+    <a href="#categorias" data-tab="categorias">Categorias</a>
     <a href="#dados" data-tab="dados">Dados</a>
   </nav>
   <div class="sync"><span id="status" class="muted">carregando…</span></div>
@@ -100,6 +101,32 @@
     </div>
   </section>
 
+  <!-- ===== Categorias ===== -->
+  <section id="v-categorias" data-view hidden>
+    <div class="grid cols">
+      <div class="card">
+        <h2 class="sec">Nova categoria</h2>
+        <form id="cf">
+          <select id="c-type" aria-label="Tipo"><option value="expense">Despesa</option><option value="income">Receita</option></select>
+          <input id="c-name" class="full" placeholder="Nome (ex.: Pets)" maxlength="30" required>
+          <button class="full" type="submit">Adicionar categoria</button>
+        </form>
+        <div id="c-msg" class="note" hidden></div>
+        <p class="hint">As categorias padrão não podem ser excluídas. Excluir uma categoria sua não altera lançamentos já feitos: eles mantêm o nome. Despesas ganham meta mensal na aba Mês.</p>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <h2 class="sec">Despesas</h2>
+          <div class="tablewrap"><table><thead><tr><th>Categoria</th><th class="num">Lançamentos</th><th></th></tr></thead><tbody id="cat-exp"></tbody></table></div>
+        </div>
+        <div class="card">
+          <h2 class="sec">Receitas</h2>
+          <div class="tablewrap"><table><thead><tr><th>Categoria</th><th class="num">Lançamentos</th><th></th></tr></thead><tbody id="cat-inc"></tbody></table></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== Dados ===== -->
   <section id="v-dados" data-view hidden>
     <div class="grid cols">
@@ -168,7 +195,8 @@
   "budgets":   [ { "category": "Mercado", "value": 120000 } ],
   "recurring": [ { "id": "...", "type": "expense", "amount": 180000,
                    "day": 5, "category": "Moradia",
-                   "desc": "Aluguel", "start": "2026-12" } ]
+                   "desc": "Aluguel", "start": "2026-12" } ],
+  "categories": [ { "id": "...", "type": "expense|income", "name": "Pets" } ]
 }</pre>
       </div>
     </div>
