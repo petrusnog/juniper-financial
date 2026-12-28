@@ -107,7 +107,7 @@
   <section id="v-parcelas" data-view hidden>
     <div class="grid cols">
       <div class="card">
-        <h2 class="sec">Nova compra parcelada</h2>
+        <h2 class="sec" id="p-head">Nova compra parcelada</h2>
         <form id="pf">
           <input id="p-desc" class="full" placeholder="Compra (ex.: Notebook)" maxlength="60" required>
           <input id="p-card" placeholder="Cartão (opcional)" maxlength="30">
@@ -118,8 +118,10 @@
           <input id="p-start" type="number" min="1" max="60" value="1" placeholder="Parcela inicial" title="Número da primeira parcela a lançar (use 4 se já pagou 3)">
           <input id="p-date" class="full" type="date" required title="Data da primeira parcela a lançar">
           <div id="p-prev" class="note full">Preencha os campos para ver o resumo.</div>
-          <button class="full" type="submit">Gerar parcelas</button>
+          <button class="full" type="submit" id="p-submit">Gerar parcelas</button>
+          <button class="full ghost" type="button" id="p-cancel" hidden>Cancelar edição</button>
         </form>
+        <div id="p-editnote" class="note warn" hidden>Editando um parcelamento existente. Parcelas <b>pagas</b> não mudam (só título e categoria). As <b>não pagas</b> são recalculadas com os novos dados, e ajustes manuais de valor nelas serão perdidos. A parcela inicial não pode ser alterada. “Data” é a data da parcela inicial.</div>
         <div id="p-msg" class="note" hidden></div>
         <p class="hint">Gera um lançamento por mês, na mesma data da primeira parcela (ajustada ao último dia em meses curtos). “Parcela inicial” serve para compras já em andamento: com 4, o sistema lança da 4ª até a última, a partir da data informada. Na aba Mês, cada parcela pode ser marcada como paga, ter o valor ajustado ou a categoria trocada.</p>
       </div>
@@ -132,7 +134,7 @@
           </table>
         </div>
         <div class="empty" id="plans-empty" hidden>Nenhum parcelamento cadastrado.</div>
-        <p class="hint">Excluir um parcelamento remove as parcelas ainda não pagas e mantém as já pagas.</p>
+        <p class="hint">Use ✎ para editar o parcelamento inteiro. Excluir remove as parcelas ainda não pagas e mantém as já pagas.</p>
       </div>
     </div>
   </section>

@@ -588,6 +588,7 @@ $("pf").onsubmit = async e => {
   const f = planForm(), err = planError(f);
   if (err) return note("p-msg", err, "err");
   if (!store) return;
+  if (editingPlan) return savePlanEdit(f);
   const id = uid("p"), { base, extra, items } = planItems(f, id);
   note("p-msg", "Gerando lançamentos…");
   try {
@@ -595,12 +596,61 @@ $("pf").onsubmit = async e => {
     for (let i = 0; i < items.length; i += 20) await Promise.all(items.slice(i, i + 20).map(([tid, t]) => store.put(tid, t)));
     cur = { y: +items[0][1].ym.slice(0, 4), m: +items[0][1].ym.slice(5, 7) - 1 };
     render();
-    $("p-desc").value = ""; $("p-value").value = ""; $("p-card").value = ""; $("p-n").value = ""; $("p-start").value = "1"; planPreview();
+    resetPlanForm();
     note("p-msg", `${items.length} lançamentos criados, de ${monthLabel(items[0][1].ym)} a ${monthLabel(items[items.length - 1][1].ym)}. Marque cada parcela como paga na aba Mês.`, "okk");
   } catch (err2) { note("p-msg", "Falha ao criar o parcelamento: " + (err2 && err2.message || err2), "err"); }
 };
-let delPlan = null;
+let delPlan = null, editingPlan = null;
+function resetPlanForm() {
+  editingPlan = null;
+  ["p-desc", "p-value", "p-card", "p-n"].forEach(i => $(i).value = "");
+  $("p-start").value = "1"; $("p-start").readOnly = false; $("p-date").value = stamp(); $("p-mode").value = "total";
+  $("p-head").textContent = "Nova compra parcelada"; $("p-submit").textContent = "Gerar parcelas";
+  $("p-cancel").hidden = true; $("p-editnote").hidden = true;
+  planPreview(); renderParcelas();
+}
+function startPlanEdit(p) {
+  editingPlan = p.id; delPlan = null; note("p-msg", "");
+  const cat = $("p-cat");
+  if (![...cat.options].some(o => o.value === p.category)) cat.append(el("option", {}, p.category));
+  $("p-desc").value = p.desc; $("p-card").value = p.card || ""; cat.value = p.category;
+  $("p-mode").value = p.extra ? "total" : "parcela";
+  $("p-value").value = (p.extra ? p.amount * p.n + p.extra : p.amount) / 100;
+  $("p-n").value = p.n; $("p-start").value = p.start; $("p-start").readOnly = true; $("p-date").value = p.first;
+  $("p-head").textContent = "Editar compra parcelada"; $("p-submit").textContent = "Salvar alterações";
+  $("p-cancel").hidden = false; $("p-editnote").hidden = false;
+  planPreview(); renderParcelas();
+  $("pf").scrollIntoView({ block: "center" });
+}
+async function savePlanEdit(f) {
+  const p = plans.find(x => x.id === editingPlan);
+  if (!p) return resetPlanForm();
+  f.start = p.start;
+  const have = new Map(txs.filter(t => t.planId === p.id).map(t => [t.parcel, t]));
+  const maxPaid = Math.max(0, ...[...have.values()].filter(t => t.paid).map(t => t.parcel));
+  if (f.n < maxPaid) return note("p-msg", `Já existem parcelas pagas até a ${maxPaid}ª: o total de parcelas não pode ser menor que isso.`, "err");
+  const { base, extra, items } = planItems(f, p.id), jobs = [];
+  let created = 0, changed = 0, removed = 0;
+  for (const [tid, t] of items) {
+    const old = have.get(t.parcel);
+    if (!old) {
+      if (t.parcel >= p.start && t.parcel <= p.n) continue;      // parcela que você excluiu antes: não volta
+      jobs.push(() => store.put(tid, t)); created++;
+    } else if (old.paid) jobs.push(() => store.update(old.id, { desc: t.desc, category: t.category, parcels: f.n }));          // paga: só rótulos
+    else { jobs.push(() => store.update(old.id, { amount: t.amount, category: t.category, desc: t.desc, date: t.date, ym: t.ym, parcels: f.n })); changed++; }
+  }
+  have.forEach(t => { if (t.parcel > f.n && !t.paid) { jobs.push(() => store.remove(t.id)); removed++; } });
+  note("p-msg", "Salvando…");
+  try {
+    await store.updatePlan(p.id, { desc: f.desc, card: f.card, category: f.category, n: f.n, amount: base, extra, first: f.date });
+    for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
+    resetPlanForm();
+    note("p-msg", `Parcelamento atualizado: ${changed} parcelas recalculadas, ${created} criadas, ${removed} removidas. Parcelas pagas foram mantidas (só título e categoria mudam).`, "okk");
+  } catch (err) { note("p-msg", "Falha ao salvar: " + (err && err.message || err), "err"); }
+}
+$("p-cancel").onclick = () => { note("p-msg", ""); resetPlanForm(); };
 function renderParcelas() {
+  if (editingPlan && !plans.some(p => p.id === editingPlan)) { resetPlanForm(); return; }
   const B = $("plans"); B.textContent = "";
   $("plans-empty").hidden = plans.length > 0;
   plans.slice().sort((a, b) => a.first.localeCompare(b.first)).forEach(p => {
@@ -618,12 +668,14 @@ function renderParcelas() {
       no.onclick = () => { delPlan = null; renderParcelas(); };
       acts.append(ok, " ", no);
     } else {
+      const ed = el("button", { class: "x", title: "Editar parcelamento", "aria-label": "Editar " + p.desc }, "✎");
+      ed.onclick = () => startPlanEdit(p);
       const x = el("button", { class: "x", title: "Excluir parcelamento", "aria-label": "Excluir " + p.desc }, "✕");
       x.onclick = () => { delPlan = p.id; renderParcelas(); };
-      acts.append(x);
+      acts.append(ed, x);
     }
     B.append(el("tr", {},
-      el("td", { class: "ellip", title: p.desc }, p.desc, p.card ? el("span", { class: "pill" }, p.card) : ""),
+      el("td", { class: "ellip", title: p.desc }, p.desc, p.card ? el("span", { class: "pill" }, p.card) : "", editingPlan === p.id ? el("span", { class: "pill warn" }, "editando") : ""),
       el("td", {}, p.category),
       el("td", { class: "num" }, `${p.n}x ${brl(p.amount)}`),
       el("td", { class: "num" }, `${ts.length - open.length}/${ts.length}`),
