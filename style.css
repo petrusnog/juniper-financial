@@ -104,3 +104,4 @@ td .actions{margin:0;flex-wrap:nowrap}td .actions input{min-width:0}
 .editrow .chk input{width:auto}
 .editrow .actions{grid-column:1/-1;margin:0}
 @media(max-width:700px){.editrow{grid-template-columns:1fr 1fr}.editrow input:first-child{grid-column:1/-1}}
+#p-prev{margin:0}

@@ -19,6 +19,7 @@ Também funciona abrindo `index.html` direto no navegador. Sem o banco do artefa
 ## Funcionalidades
 
 - **Mês:** KPIs (receitas, despesas, saldo, a pagar/a receber), novo lançamento, tabela do mês, gastos por categoria com meta editável (amarelo a 80%, vermelho acima da meta).
+- **Parcelas:** cadastre uma compra parcelada (descrição, cartão, categoria, valor total ou da parcela, nº de parcelas, parcela inicial e data) e o sistema gera um lançamento por mês, de uma vez. Centavos que sobram na divisão vão para a 1ª parcela. Cada parcela aparece na aba Mês como `n/N` e pode ser marcada como paga, ter o valor ajustado ou a categoria trocada. Excluir o parcelamento remove só as parcelas não pagas.
 - **Categorias:** além das padrão, cadastre categorias próprias de despesa e receita (1 a 30 caracteres: letras, números, espaço, hífen e sublinhado). Elas aparecem nos formulários, nas metas e na importação de extrato. Renomear atualiza em cascata os lançamentos, fixos e a meta que usam o nome; excluir não altera lançamentos já feitos. As categorias padrão não podem ser renomeadas. Na aba Mês, a categoria de cada lançamento pode ser trocada pela lista na própria linha.
 - **Fixos:** cadastro de despesas/receitas recorrentes (descrição, valor, categoria, dia). O lançamento do mês é criado ao abrir o mês, uma vez por fixo e por mês (id determinístico `r_<fixo>_<AAAA-MM>`). Cada um pode ser marcado como pago/recebido, ter o valor ajustado só naquele mês ou ser excluído só naquele mês. Dá para editar o título, a categoria e o valor de um fixo na aba Fixos (tipo e dia não mudam); por padrão a edição também ajusta os lançamentos já gerados que não foram pagos, do mês atual em diante.
 - **Dados:** importar extrato bancário (CSV ou OFX, com mapeamento de colunas, prévia e sem duplicar ao reimportar), exportar JSON (base completa), exportar CSV (lançamentos, abre em planilha), copiar JSON e importar backup JSON (mescla por id, nada é apagado).
@@ -38,16 +39,18 @@ Também funciona abrindo `index.html` direto no navegador. Sem o banco do artefa
   "budgets":   [ { "category": "Mercado", "value": 120000 } ],
   "recurring": [ { "id": "…", "type": "expense", "amount": 180000, "day": 5,
                    "category": "Moradia", "desc": "Aluguel", "start": "2026-12" } ],
-  "categories": [ { "id": "…", "type": "expense|income", "name": "Pets" } ]
+  "categories": [ { "id": "…", "type": "expense|income", "name": "Pets" } ],
+  "installments": [ { "id": "…", "desc": "Notebook", "card": "Nubank", "category": "Outros",
+                      "n": 12, "start": 1, "amount": 8333, "extra": 4, "first": "2026-12-15" } ]
 }
 ```
 
-Valores em **centavos** (inteiros). `recId`, `ym`, `paid` e `skipped` só aparecem em lançamentos gerados por fixos; `skipped: true` marca um lançamento de fixo excluído naquele mês (para não ser gerado de novo). O CSV tem as colunas `data,tipo,categoria,descricao,valor,status,fixo_id`.
+Valores em **centavos** (inteiros). `recId`, `ym`, `paid` e `skipped` só aparecem em lançamentos gerados por fixos, e `planId`, `parcel` e `parcels` nos de parcelamentos (`installments`: `amount` é a parcela base em centavos e `extra`, os centavos que sobram, somados à 1ª parcela); `skipped: true` marca um lançamento de fixo excluído naquele mês (para não ser gerado de novo). O CSV tem as colunas `data,tipo,categoria,descricao,valor,status,fixo_id,parcela`.
 
 ## Migrar para outro backend (ex.: VPC)
 
 Todo acesso a dados passa pelo bloco `storage` de `app.js`, com a interface:
-`watch(cb)`, `add`, `put`, `update`, `remove`, `setBudget`, `addRec`, `removeRec`, `addCat`, `updateCat`, `removeCat`, `updateRec`, `restore`. `cb(transactions, budgets, recurring, categories, fresh)` é chamado a cada mudança. Para usar uma API própria, implemente essa interface com `fetch` e retorne-a no lugar de `localStore()`. Para levar os dados, exporte o JSON e importe no novo backend com `restore`.
+`watch(cb)`, `add`, `put`, `update`, `remove`, `setBudget`, `addRec`, `removeRec`, `addCat`, `updateCat`, `removeCat`, `updateRec`, `putPlan`, `updatePlan`, `removePlan`, `restore`. `cb(transactions, budgets, recurring, categories, installments, fresh)` é chamado a cada mudança. Para usar uma API própria, implemente essa interface com `fetch` e retorne-a no lugar de `localStore()`. Para levar os dados, exporte o JSON e importe no novo backend com `restore`.
 
 ## Hospedagem como artefato Claude
 

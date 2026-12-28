@@ -16,6 +16,7 @@
   <nav id="tabs">
     <a href="#mes" data-tab="mes">Mês</a>
     <a href="#fixos" data-tab="fixos">Fixos</a>
+    <a href="#parcelas" data-tab="parcelas">Parcelas</a>
     <a href="#categorias" data-tab="categorias">Categorias</a>
     <a href="#dados" data-tab="dados">Dados</a>
   </nav>
@@ -98,6 +99,40 @@
         </div>
         <div class="empty" id="recs-empty" hidden>Nenhum fixo cadastrado.</div>
         <div id="r-msg" class="note" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Parcelas ===== -->
+  <section id="v-parcelas" data-view hidden>
+    <div class="grid cols">
+      <div class="card">
+        <h2 class="sec">Nova compra parcelada</h2>
+        <form id="pf">
+          <input id="p-desc" class="full" placeholder="Compra (ex.: Notebook)" maxlength="60" required>
+          <input id="p-card" placeholder="Cartão (opcional)" maxlength="30">
+          <select id="p-cat" aria-label="Categoria"></select>
+          <select id="p-mode" aria-label="O valor informado é"><option value="total">Informar valor total</option><option value="parcela">Informar valor da parcela</option></select>
+          <input id="p-value" type="number" step="0.01" min="0.01" placeholder="Valor (R$)" required>
+          <input id="p-n" type="number" min="2" max="60" placeholder="Nº de parcelas" required>
+          <input id="p-start" type="number" min="1" max="60" value="1" placeholder="Parcela inicial" title="Número da primeira parcela a lançar (use 4 se já pagou 3)">
+          <input id="p-date" class="full" type="date" required title="Data da primeira parcela a lançar">
+          <div id="p-prev" class="note full">Preencha os campos para ver o resumo.</div>
+          <button class="full" type="submit">Gerar parcelas</button>
+        </form>
+        <div id="p-msg" class="note" hidden></div>
+        <p class="hint">Gera um lançamento por mês, na mesma data da primeira parcela (ajustada ao último dia em meses curtos). “Parcela inicial” serve para compras já em andamento: com 4, o sistema lança da 4ª até a última, a partir da data informada. Na aba Mês, cada parcela pode ser marcada como paga, ter o valor ajustado ou a categoria trocada.</p>
+      </div>
+      <div class="card">
+        <h2 class="sec">Parcelamentos</h2>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Compra</th><th>Categoria</th><th class="num">Parcela</th><th class="num">Pagas</th><th class="num">Restante</th><th>Até</th><th></th></tr></thead>
+            <tbody id="plans"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="plans-empty" hidden>Nenhum parcelamento cadastrado.</div>
+        <p class="hint">Excluir um parcelamento remove as parcelas ainda não pagas e mantém as já pagas.</p>
       </div>
     </div>
   </section>
@@ -197,8 +232,11 @@
   "recurring": [ { "id": "...", "type": "expense", "amount": 180000,
                    "day": 5, "category": "Moradia",
                    "desc": "Aluguel", "start": "2026-12" } ],
-  "categories": [ { "id": "...", "type": "expense|income", "name": "Pets" } ]
-}</pre>
+  "categories": [ { "id": "...", "type": "expense|income", "name": "Pets" } ],
+  "installments": [ { "id": "...", "desc": "Notebook", "card": "Nubank", "category": "Outros",
+                      "n": 12, "start": 1, "amount": 8333, "extra": 4, "first": "2026-12-15" } ]
+}
+// lançamentos de parcelas: planId, parcel, parcels, ym, paid</pre>
       </div>
     </div>
   </section>

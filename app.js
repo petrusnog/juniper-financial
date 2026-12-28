@@ -2,7 +2,7 @@
 /* juniper-financial — finanças pessoais. JS puro, sem build.
    Armazenamento: banco do artefato Claude (se existir) ou localStorage do navegador.
    Para migrar para outro backend (ex.: VPC), troque só o bloco "storage" por uma implementação
-   da mesma interface (watch, add, put, update, remove, setBudget, addRec, removeRec, restore, addCat, updateCat, removeCat, updateRec). */
+   da mesma interface (watch, add, put, update, remove, setBudget, addRec, removeRec, restore, addCat, updateCat, removeCat, updateRec, putPlan, updatePlan, removePlan). */
 
 const APP = "juniper-financial", SCHEMA = 1;
 const EXP = ["Moradia", "Mercado", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Outros"];
@@ -13,7 +13,7 @@ const catList = type => {
   const base = type === "income" ? INC : EXP;
   return base.concat(customCats.filter(c => c.type === type && !base.includes(c.name)).map(c => c.name).sort((a, b) => a.localeCompare(b, "pt-BR")));
 };
-const TABS = ["mes", "fixos", "categorias", "dados"];
+const TABS = ["mes", "fixos", "parcelas", "categorias", "dados"];
 
 const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, "0");
@@ -32,17 +32,17 @@ function el(tag, props, ...kids) {
 
 const today = new Date();
 let cur = { y: today.getFullYear(), m: today.getMonth() };
-let txs = [], budgets = {}, recs = [], fresh = false, loaded = false, store = null, pending = null;
+let txs = [], budgets = {}, recs = [], plans = [], fresh = false, loaded = false, store = null, pending = null;
 const sent = new Set();
 const key = () => cur.y + "-" + pad(cur.m + 1);
 
 /* ====================== storage ====================== */
 function localStore() {
   const K = "fin-v1";
-  const load = () => { try { const d = JSON.parse(localStorage.getItem(K)) || {}; return { tx: d.tx || [], b: d.b || {}, r: d.r || [], c: d.c || [] }; } catch (e) { return { tx: [], b: {}, r: [], c: [] }; } };
+  const load = () => { try { const d = JSON.parse(localStorage.getItem(K)) || {}; return { tx: d.tx || [], b: d.b || {}, r: d.r || [], c: d.c || [], p: d.p || [] }; } catch (e) { return { tx: [], b: {}, r: [], c: [], p: [] }; } };
   const save = d => { try { localStorage.setItem(K, JSON.stringify(d)); } catch (e) {} };
   let cb = null;
-  const emit = () => { const d = load(); cb && cb(d.tx, d.b, d.r, d.c, true); };
+  const emit = () => { const d = load(); cb && cb(d.tx, d.b, d.r, d.c, d.p, true); };
   const mut = f => { const d = load(); f(d); save(d); emit(); };
   const merge = (arr, items) => items.forEach(x => { const i = arr.findIndex(y => y.id === x.id); if (i < 0) arr.push(x); else arr[i] = x; });
   return {
@@ -60,7 +60,10 @@ function localStore() {
     updateCat(id, p) { mut(d => { const x = d.c.find(x => x.id === id); if (x) Object.assign(x, p); }); },
     removeCat(id) { mut(d => { d.c = d.c.filter(x => x.id !== id); }); },
     updateRec(id, p) { mut(d => { const x = d.r.find(x => x.id === id); if (x) Object.assign(x, p); }); },
-    restore({ tx, b, r, c }) { mut(d => { merge(d.tx, tx); merge(d.r, r); merge(d.c, c || []); Object.assign(d.b, b); }); }
+    putPlan(id, p) { mut(d => { d.p.push({ ...p, id }); }); },
+    updatePlan(id, p) { mut(d => { const x = d.p.find(x => x.id === id); if (x) Object.assign(x, p); }); },
+    removePlan(id) { mut(d => { d.p = d.p.filter(x => x.id !== id); }); },
+    restore({ tx, b, r, c, p }) { mut(d => { merge(d.tx, tx); merge(d.r, r); merge(d.c, c || []); merge(d.p, p || []); Object.assign(d.b, b); }); }
   };
 }
 
@@ -69,10 +72,10 @@ async function dbStore() {
   const db = await claude.use("db"), user = await claude.use("user");
   if (!db || !user) return null;
   const id = await user.id(), base = "data/users/" + id;
-  const txc = db.collection(base), bc = db.collection(base + "/lists/budgets"), rc = db.collection(base + "/lists/recurring"), cc = db.collection(base + "/lists/categories");
-  let T = [], B = {}, R = [], C = [], cb = null, fr = false;
-  const got = { t: 0, b: 0, r: 0, c: 0 };
-  const emit = () => { if (got.t && got.b && got.r && got.c && cb) cb(T, B, R, C, fr); };
+  const txc = db.collection(base), bc = db.collection(base + "/lists/budgets"), rc = db.collection(base + "/lists/recurring"), cc = db.collection(base + "/lists/categories"), pc = db.collection(base + "/lists/installments");
+  let T = [], B = {}, R = [], C = [], P = [], cb = null, fr = false;
+  const got = { t: 0, b: 0, r: 0, c: 0, p: 0 };
+  const emit = () => { if (got.t && got.b && got.r && got.c && got.p && cb) cb(T, B, R, C, P, fr); };
   const body = o => { const { id: _, ...rest } = o; return rest; };
   return {
     kind: "db", label: "salvo na sua conta (privado)",
@@ -83,6 +86,7 @@ async function dbStore() {
       bc.onSnapshot(s => { B = {}; s.docs.forEach(d => B[d.id] = d.data().value); got.b = 1; emit(); });
       rc.onSnapshot(s => { R = s.docs.map(d => ({ ...d.data(), id: d.id })); got.r = 1; emit(); });
       cc.onSnapshot(s => { C = s.docs.map(d => ({ ...d.data(), id: d.id })); got.c = 1; emit(); });
+      pc.onSnapshot(s => { P = s.docs.map(d => ({ ...d.data(), id: d.id })); got.p = 1; emit(); });
     },
     add(t) { return txc.doc(uid("t")).set(t); },
     put(id, t) { return txc.doc(id).set(t); },
@@ -95,12 +99,16 @@ async function dbStore() {
     updateCat(id, p) { return cc.doc(id).update(p); },
     removeCat(id) { return cc.doc(id).delete(); },
     updateRec(id, p) { return rc.doc(id).update(p); },
-    async restore({ tx, b, r, c }) {
+    putPlan(id, p) { return pc.doc(id).set(p); },
+    updatePlan(id, p) { return pc.doc(id).update(p); },
+    removePlan(id) { return pc.doc(id).delete(); },
+    async restore({ tx, b, r, c, p }) {
       const jobs = [
         ...tx.map(t => () => txc.doc(t.id).set(body(t))),
         ...Object.entries(b).map(([c, v]) => () => bc.doc(c).set({ value: v })),
         ...r.map(x => () => rc.doc(x.id).set(body(x))),
-        ...(c || []).map(x => () => cc.doc(x.id).set(body(x)))
+        ...(c || []).map(x => () => cc.doc(x.id).set(body(x))),
+        ...(p || []).map(x => () => pc.doc(x.id).set(body(x)))
       ];
       for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
     }
@@ -125,7 +133,7 @@ function generate() {
 function render() {
   generate();
   refreshCatSelects();
-  renderMes(); renderFixos(); renderCategorias(); renderDados();
+  renderMes(); renderFixos(); renderParcelas(); renderCategorias(); renderDados();
   if (typeof bankRender === "function" && typeof bank !== "undefined" && bank) bankRender();
 }
 
@@ -136,7 +144,8 @@ function renderMes() {
   const list = txs.filter(t => !t.skipped && t.date && t.date.startsWith(ym)).sort((a, b) => b.date.localeCompare(a.date));
   const sum = f => list.filter(f).reduce((s, t) => s + t.amount, 0);
   const inc = sum(t => t.type === "income"), exp = sum(t => t.type === "expense");
-  const pI = sum(t => t.type === "income" && t.recId && !t.paid), pE = sum(t => t.type === "expense" && t.recId && !t.paid);
+  const auto = t => !!(t.recId || t.planId);
+  const pI = sum(t => t.type === "income" && auto(t) && !t.paid), pE = sum(t => t.type === "expense" && auto(t) && !t.paid);
   $("inc").textContent = brl(inc); $("exp").textContent = brl(exp);
   $("pendI").textContent = pI ? "a receber: " + brl(pI) : "\u00a0";
   $("pendE").textContent = pE ? "a pagar: " + brl(pE) : "\u00a0";
@@ -149,6 +158,7 @@ function renderMes() {
     tr.append(el("td", {}, t.date.slice(8, 10) + "/" + t.date.slice(5, 7)));
     const d = el("td", { class: "ellip", title: t.desc || t.category }, t.desc || t.category);
     if (t.recId) d.prepend(el("span", { class: "pill info" }, "fixo"), " ");
+    else if (t.planId) d.prepend(el("span", { class: "pill info" }, t.parcel + "/" + t.parcels), " ");
     const cs = el("select", { class: "catsel", title: "Alterar a categoria deste lançamento" });
     cs.setAttribute("aria-label", "Categoria");
     const opts = catList(t.type); if (!opts.includes(t.category)) opts.push(t.category);
@@ -158,8 +168,8 @@ function renderMes() {
     tr.append(d, el("td", {}, cs));
     const vtd = el("td", { class: "num" });
     const stat = el("td");
-    if (t.recId) {
-      const amt = el("input", { class: "lim", type: "number", step: "0.01", min: "0.01", value: t.amount / 100, title: "Ajustar o valor só deste mês" });
+    if (auto(t)) {
+      const amt = el("input", { class: "lim", type: "number", step: "0.01", min: "0.01", value: t.amount / 100, title: t.planId ? "Ajustar o valor só desta parcela" : "Ajustar o valor só deste mês" });
       amt.setAttribute("aria-label", "Valor deste mês");
       amt.onchange = () => { const c = Math.round(parseFloat(amt.value) * 100); if (c > 0) store.update(t.id, { amount: c }); else amt.value = t.amount / 100; };
       vtd.append(amt);
@@ -249,7 +259,7 @@ async function saveRec(r, p, apply) {
 }
 function renderDados() {
   const n = txs.filter(t => !t.skipped).length;
-  $("counts").textContent = loaded ? `${n} lançamentos · ${Object.keys(budgets).length} metas · ${recs.length} fixos · ${customCats.length} categorias` + (fresh ? "" : " (ainda sincronizando…)") : "carregando…";
+  $("counts").textContent = loaded ? `${n} lançamentos · ${Object.keys(budgets).length} metas · ${recs.length} fixos · ${customCats.length} categorias · ${plans.length} parcelamentos` + (fresh ? "" : " (ainda sincronizando…)") : "carregando…";
   ["ex-json", "ex-csv", "ex-copy"].forEach(id => $(id).disabled = !loaded);
   $("where").textContent = store ? store.where : "";
 }
@@ -261,7 +271,8 @@ function snapshot() {
     transactions: txs.map(t => ({ ...t })).sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.id.localeCompare(b.id)),
     budgets: Object.entries(budgets).map(([category, value]) => ({ category, value })),
     recurring: recs.map(r => ({ ...r })).sort((a, b) => a.id.localeCompare(b.id)),
-    categories: customCats.map(c => ({ ...c })).sort((a, b) => a.id.localeCompare(b.id))
+    categories: customCats.map(c => ({ ...c })).sort((a, b) => a.id.localeCompare(b.id)),
+    installments: plans.map(p => ({ ...p })).sort((a, b) => a.id.localeCompare(b.id))
   };
 }
 const csvCell = v => {
@@ -270,9 +281,9 @@ const csvCell = v => {
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 };
 function toCsv() {
-  const rows = [["data", "tipo", "categoria", "descricao", "valor", "status", "fixo_id"]];
+  const rows = [["data", "tipo", "categoria", "descricao", "valor", "status", "fixo_id", "parcela"]];
   txs.filter(t => !t.skipped && t.date).sort((a, b) => a.date.localeCompare(b.date)).forEach(t =>
-    rows.push([t.date, t.type === "income" ? "receita" : "despesa", t.category, t.desc || "", (t.amount / 100).toFixed(2), t.recId ? (t.paid ? "pago" : "pendente") : "", t.recId || ""]));
+    rows.push([t.date, t.type === "income" ? "receita" : "despesa", t.category, t.desc || "", (t.amount / 100).toFixed(2), (t.recId || t.planId) ? (t.paid ? "pago" : "pendente") : "", t.recId || "", t.planId ? t.parcel + "/" + t.parcels : ""]));
   return "\ufeff" + rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 function note(id, text, cls) { const n = $(id); n.textContent = text; n.className = "note " + (cls || ""); n.hidden = !text; }
@@ -316,6 +327,9 @@ function cleanTx(x) {
   if (!["income", "expense"].includes(x.type) || !Number.isInteger(x.amount) || x.amount <= 0 || !DATE.test(x.date || "")) return null;
   const o = { id: x.id, type: x.type, amount: x.amount, category: str(x.category, 40) || "Outros", desc: str(x.desc, 80), date: x.date };
   if (x.recId && ID.test(x.recId)) { o.recId = x.recId; o.ym = YM.test(x.ym || "") ? x.ym : x.date.slice(0, 7); o.paid = x.paid === true; }
+  if (x.planId && ID.test(x.planId) && Number.isInteger(x.parcel) && Number.isInteger(x.parcels) && x.parcel >= 1 && x.parcel <= x.parcels && x.parcels <= 60) {
+    o.planId = x.planId; o.parcel = x.parcel; o.parcels = x.parcels; o.ym = YM.test(x.ym || "") ? x.ym : x.date.slice(0, 7); o.paid = x.paid === true;
+  }
   if (x.skipped === true) o.skipped = true;
   return o;
 }
@@ -328,17 +342,22 @@ function cleanCat(x) {
   if (!x || !ID.test(x.id) || !["income", "expense"].includes(x.type) || typeof x.name !== "string" || !NAME.test(x.name)) return null;
   return { id: x.id, type: x.type, name: x.name };
 }
+function cleanPlan(x) {
+  if (!x || !ID.test(x.id) || !Number.isInteger(x.n) || x.n < 2 || x.n > 60 || !Number.isInteger(x.start) || x.start < 1 || x.start > x.n) return null;
+  if (!Number.isInteger(x.amount) || x.amount <= 0 || !Number.isInteger(x.extra || 0) || (x.extra || 0) < 0 || !DATE.test(x.first || "")) return null;
+  return { id: x.id, desc: str(x.desc, 60), card: str(x.card, 30), category: str(x.category, 40) || "Outros", n: x.n, start: x.start, amount: x.amount, extra: x.extra || 0, first: x.first };
+}
 function parseBackup(text) {
   let d; try { d = JSON.parse(text); } catch (e) { throw new Error("O arquivo não é um JSON válido."); }
   if (!d || d.app !== APP) throw new Error("Este arquivo não é um backup do juniper-financial.");
   if (d.schema !== SCHEMA) throw new Error("Versão de schema não suportada: " + d.schema);
   let bad = 0;
   const pick = (arr, f) => (Array.isArray(arr) ? arr : []).map(f).filter(x => { if (!x) bad++; return x; });
-  const tx = pick(d.transactions, cleanTx), r = pick(d.recurring, cleanRec), c = pick(d.categories, cleanCat), b = {};
+  const tx = pick(d.transactions, cleanTx), r = pick(d.recurring, cleanRec), c = pick(d.categories, cleanCat), p = pick(d.installments, cleanPlan), b = {};
   (Array.isArray(d.budgets) ? d.budgets : []).forEach(x => {
     if (x && typeof x.category === "string" && NAME.test(x.category) && Number.isInteger(x.value) && x.value > 0) b[x.category] = x.value; else bad++;
   });
-  return { tx, b, r, c, bad };
+  return { tx, b, r, c, p, bad };
 }
 $("imp-file").onchange = async e => {
   const f = e.target.files[0]; pending = null; $("imp-panel").hidden = true; note("imp-msg", "");
@@ -346,7 +365,7 @@ $("imp-file").onchange = async e => {
   if (f.size > 20 * 1024 * 1024) return note("imp-msg", "Arquivo grande demais (limite 20 MB).", "err");
   try {
     pending = parseBackup(await f.text());
-    $("imp-sum").textContent = `Encontrados: ${pending.tx.length} lançamentos, ${Object.keys(pending.b).length} metas, ${pending.r.length} fixos, ${pending.c.length} categorias` + (pending.bad ? ` (${pending.bad} registros inválidos serão ignorados)` : "") + ". Registros com o mesmo id serão sobrescritos.";
+    $("imp-sum").textContent = `Encontrados: ${pending.tx.length} lançamentos, ${Object.keys(pending.b).length} metas, ${pending.r.length} fixos, ${pending.c.length} categorias, ${pending.p.length} parcelamentos` + (pending.bad ? ` (${pending.bad} registros inválidos serão ignorados)` : "") + ". Registros com o mesmo id serão sobrescritos.";
     $("imp-panel").hidden = false;
   } catch (err) { note("imp-msg", err.message, "err"); }
 };
@@ -355,7 +374,7 @@ $("imp-ok").onclick = async () => {
   if (!pending || !store) return;
   const p = pending; pending = null; $("imp-panel").hidden = true; $("imp-file").value = "";
   note("imp-msg", "Importando…");
-  try { await store.restore(p); note("imp-msg", `Importação concluída: ${p.tx.length} lançamentos, ${Object.keys(p.b).length} metas, ${p.r.length} fixos, ${p.c.length} categorias.`, "okk"); }
+  try { await store.restore(p); note("imp-msg", `Importação concluída: ${p.tx.length} lançamentos, ${Object.keys(p.b).length} metas, ${p.r.length} fixos, ${p.c.length} categorias, ${p.p.length} parcelamentos.`, "okk"); }
   catch (err) { note("imp-msg", "Falha ao importar: " + (err && err.message || err), "err"); }
 };
 
@@ -523,13 +542,96 @@ $("bk-ok").onclick = async () => {
   const tx = bank.items.map(({ id, type, amount, category, desc, date }) => cleanTx({ id, type, amount, category, desc, date })).filter(Boolean);
   bankReset(); note("bk-msg", "Importando…");
   try {
-    await store.restore({ tx, b: {}, r: [], c: [] });
+    await store.restore({ tx, b: {}, r: [], c: [], p: [] });
     const last = tx.map(t => t.date).sort().pop();
     if (last) cur = { y: +last.slice(0, 4), m: +last.slice(5, 7) - 1 };
     note("bk-msg", `${tx.length} lançamentos importados. O mês ${last.slice(5, 7)}/${last.slice(0, 4)} está aberto na aba Mês.`, "okk");
     render();
   } catch (err) { note("bk-msg", "Falha ao importar: " + (err && err.message || err), "err"); }
 };
+
+/* ====================== parcelas de cartão ====================== */
+const MON = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const monthLabel = ym => MON[+ym.slice(5, 7) - 1] + "/" + ym.slice(0, 4);
+function planForm() {
+  const n = parseInt($("p-n").value, 10), start = parseInt($("p-start").value, 10) || 1, v = Math.round(parseFloat($("p-value").value) * 100);
+  return { desc: $("p-desc").value.trim(), card: $("p-card").value.trim(), category: $("p-cat").value, n, start, mode: $("p-mode").value, v, date: $("p-date").value };
+}
+function planItems(f, id) {                         // gera uma parcela por mês, de "start" até "n"
+  let base = f.v, extra = 0;
+  if (f.mode === "total") { base = Math.floor(f.v / f.n); extra = f.v - base * f.n; }   // centavos que sobram vão para a 1ª parcela
+  const [y, m, d] = f.date.split("-").map(Number), items = [];
+  for (let j = f.start; j <= f.n; j++) {
+    const t0 = new Date(y, m - 1 + (j - f.start), 1), yy = t0.getFullYear(), mm = t0.getMonth() + 1, last = new Date(yy, mm, 0).getDate(), ym = yy + "-" + pad(mm);
+    items.push(["p_" + id + "_" + j, { type: "expense", amount: base + (j === 1 ? extra : 0), category: f.category, desc: `${f.desc} (${j}/${f.n})`, date: ym + "-" + pad(Math.min(d, last)), planId: id, parcel: j, parcels: f.n, ym, paid: false }]);
+  }
+  return { base, extra, items };
+}
+function planError(f) {
+  if (!f.desc) return "Informe a descrição da compra.";
+  if (!(f.v > 0)) return "Informe um valor maior que zero.";
+  if (!(f.n >= 2 && f.n <= 60)) return "O número de parcelas deve estar entre 2 e 60.";
+  if (!(f.start >= 1 && f.start <= f.n)) return "A parcela inicial deve estar entre 1 e o total de parcelas.";
+  if (!f.date) return "Informe a data da primeira parcela a lançar.";
+  if (f.mode === "total" && Math.floor(f.v / f.n) < 1) return "O valor total é pequeno demais para esse número de parcelas.";
+  return "";
+}
+function planPreview() {
+  const f = planForm(), err = planError(f), P = $("p-prev");
+  if (err) { P.textContent = err.startsWith("Informe") ? "Preencha os campos para ver o resumo." : err; return; }
+  const { base, extra, items } = planItems(f, "x"), lastYm = items[items.length - 1][1].ym;
+  P.textContent = `${items.length} lançamentos, de ${monthLabel(items[0][1].ym)} a ${monthLabel(lastYm)}: parcelas de ${brl(base)}` + (extra ? ` (a 1ª parcela inclui +${brl(extra)})` : "") + ` · total do parcelamento ${brl(base * f.n + extra)}.`;
+}
+$("pf").oninput = planPreview; $("pf").onchange = planPreview;
+$("pf").onsubmit = async e => {
+  e.preventDefault();
+  const f = planForm(), err = planError(f);
+  if (err) return note("p-msg", err, "err");
+  if (!store) return;
+  const id = uid("p"), { base, extra, items } = planItems(f, id);
+  note("p-msg", "Gerando lançamentos…");
+  try {
+    await store.putPlan(id, { desc: f.desc, card: f.card, category: f.category, n: f.n, start: f.start, amount: base, extra, first: f.date });
+    for (let i = 0; i < items.length; i += 20) await Promise.all(items.slice(i, i + 20).map(([tid, t]) => store.put(tid, t)));
+    cur = { y: +items[0][1].ym.slice(0, 4), m: +items[0][1].ym.slice(5, 7) - 1 };
+    render();
+    $("p-desc").value = ""; $("p-value").value = ""; $("p-card").value = ""; $("p-n").value = ""; $("p-start").value = "1"; planPreview();
+    note("p-msg", `${items.length} lançamentos criados, de ${monthLabel(items[0][1].ym)} a ${monthLabel(items[items.length - 1][1].ym)}. Marque cada parcela como paga na aba Mês.`, "okk");
+  } catch (err2) { note("p-msg", "Falha ao criar o parcelamento: " + (err2 && err2.message || err2), "err"); }
+};
+let delPlan = null;
+function renderParcelas() {
+  const B = $("plans"); B.textContent = "";
+  $("plans-empty").hidden = plans.length > 0;
+  plans.slice().sort((a, b) => a.first.localeCompare(b.first)).forEach(p => {
+    const ts = txs.filter(t => t.planId === p.id && !t.skipped), open = ts.filter(t => !t.paid);
+    const rest = open.reduce((s, t) => s + t.amount, 0), last = ts.map(t => t.date).sort().pop();
+    const acts = el("td", { class: "num" });
+    if (delPlan === p.id) {
+      const ok = el("button", {}, "Confirmar"), no = el("button", { class: "ghost" }, "Cancelar");
+      ok.onclick = async () => {
+        delPlan = null;
+        await Promise.all(open.map(t => store.remove(t.id)));
+        await store.removePlan(p.id);
+        note("p-msg", `Parcelamento excluído: ${open.length} parcelas em aberto removidas${ts.length - open.length ? `; as ${ts.length - open.length} pagas foram mantidas` : ""}.`, "okk");
+      };
+      no.onclick = () => { delPlan = null; renderParcelas(); };
+      acts.append(ok, " ", no);
+    } else {
+      const x = el("button", { class: "x", title: "Excluir parcelamento", "aria-label": "Excluir " + p.desc }, "✕");
+      x.onclick = () => { delPlan = p.id; renderParcelas(); };
+      acts.append(x);
+    }
+    B.append(el("tr", {},
+      el("td", { class: "ellip", title: p.desc }, p.desc, p.card ? el("span", { class: "pill" }, p.card) : ""),
+      el("td", {}, p.category),
+      el("td", { class: "num" }, `${p.n}x ${brl(p.amount)}`),
+      el("td", { class: "num" }, `${ts.length - open.length}/${ts.length}`),
+      el("td", { class: "num" }, el("b", { class: rest ? "bad" : "ok" }, brl(rest))),
+      el("td", {}, last ? monthLabel(last.slice(0, 7)) : "—"),
+      acts));
+  });
+}
 
 /* ====================== categorias ====================== */
 let editingCat = null;
@@ -575,7 +677,8 @@ async function doRename(c, raw) {
   if (catList(c.type).some(x => x !== old && norm(x) === norm(name))) return note("c-msg", "Já existe uma categoria com esse nome.", "err");
   note("c-msg", "Renomeando…");
   const tl = txs.filter(t => t.type === c.type && t.category === old), rl = recs.filter(r => r.type === c.type && r.category === old);
-  const jobs = [...tl.map(t => () => store.update(t.id, { category: name })), ...rl.map(r => () => store.updateRec(r.id, { category: name }))];
+  const pl = plans.filter(p => c.type === "expense" && p.category === old);
+  const jobs = [...tl.map(t => () => store.update(t.id, { category: name })), ...rl.map(r => () => store.updateRec(r.id, { category: name })), ...pl.map(p => () => store.updatePlan(p.id, { category: name }))];
   if (c.type === "expense" && budgets[old]) { const v = budgets[old]; jobs.push(() => store.setBudget(name, v), () => store.setBudget(old, 0)); }
   try {
     for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
@@ -606,7 +709,7 @@ function fillCats(sel, type) {
   if (list.includes(prev)) sel.value = prev;
 }
 function refreshCatSelects() {
-  fillCats($("cat"), typeNow()); fillCats($("r-cat"), $("r-type").value);
+  fillCats($("cat"), typeNow()); fillCats($("r-cat"), $("r-type").value); fillCats($("p-cat"), "expense");
   fillCats($("bk-defexp"), "expense"); fillCats($("bk-definc"), "income");
 }
 const typeNow = () => document.querySelector("input[name=type]:checked").value;
@@ -641,7 +744,7 @@ function route() {
 addEventListener("hashchange", route);
 
 /* ====================== boot ====================== */
-$("date").value = stamp();
+$("date").value = stamp(); $("p-date").value = stamp();
 fillCats($("cat"), "expense"); fillCats($("r-cat"), "expense");
 route(); render();
 (async () => {
@@ -649,5 +752,5 @@ route(); render();
   try { s = await Promise.race([dbStore(), new Promise(r => setTimeout(() => r(null), 10000))]); } catch (e) {}
   store = s || localStore();
   $("status").textContent = store.label;
-  store.watch((t, b, r, c, f) => { txs = t; budgets = b; recs = r; customCats = c; fresh = f; loaded = true; render(); });
+  store.watch((t, b, r, c, p, f) => { txs = t; budgets = b; recs = r; customCats = c; plans = p; fresh = f; loaded = true; render(); });
 })();
