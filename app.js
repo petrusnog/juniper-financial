@@ -192,10 +192,15 @@ function renderMes() {
   });
 }
 
+let editingRec = null;
 function renderFixos() {
+  if (editingRec && document.activeElement && document.activeElement.closest && document.activeElement.closest(".editrow")) return;   // não recria o formulário em edição
   const RC = $("recs"); RC.textContent = "";
   $("recs-empty").hidden = recs.length > 0;
   recs.slice().sort((a, b) => a.day - b.day).forEach(r => {
+    if (editingRec === r.id) return RC.append(recEditRow(r));
+    const ed = el("button", { class: "x", title: "Editar", "aria-label": "Editar " + r.desc }, "✎");
+    ed.onclick = () => { editingRec = r.id; note("r-msg", ""); renderFixos(); };
     const x = el("button", { class: "x", title: "Parar de lançar nos próximos meses", "aria-label": "Excluir fixo" }, "✕");
     x.onclick = () => store.removeRec(r.id);
     RC.append(el("tr", {},
@@ -203,10 +208,45 @@ function renderFixos() {
       el("td", { class: "ellip" }, r.desc, r.type === "income" ? el("span", { class: "pill ok" }, "receita") : ""),
       el("td", {}, r.category),
       el("td", { class: "num" }, el("b", { class: r.type === "income" ? "ok" : "bad" }, brl(r.amount))),
-      el("td", {}, x)));
+      el("td", { class: "num" }, ed, x)));
   });
 }
-
+function recEditRow(r) {
+  const desc = el("input", { value: r.desc, maxlength: "80", placeholder: "Título" });
+  desc.setAttribute("aria-label", "Título");
+  const amount = el("input", { type: "number", step: "0.01", min: "0.01", value: r.amount / 100, placeholder: "Valor (R$)" });
+  amount.setAttribute("aria-label", "Valor");
+  const cat = el("select", { "aria-label": "Categoria" });
+  const l = catList(r.type); if (!l.includes(r.category)) l.push(r.category);
+  l.forEach(c => cat.append(el("option", {}, c)));
+  cat.value = r.category;
+  const apply = el("input", { type: "checkbox", checked: true });
+  const save = el("button", {}, "Salvar"), cancel = el("button", { class: "ghost" }, "Cancelar");
+  cancel.onclick = () => { editingRec = null; note("r-msg", ""); renderFixos(); };
+  save.onclick = () => saveRec(r, { desc: desc.value.trim(), amount: Math.round(parseFloat(amount.value) * 100), category: cat.value }, apply.checked);
+  const onkey = e => { if (e.key === "Enter") { e.preventDefault(); save.click(); } else if (e.key === "Escape") cancel.click(); };
+  [desc, amount].forEach(i => i.onkeydown = onkey);
+  setTimeout(() => desc.focus(), 0);
+  return el("tr", {}, el("td", { colSpan: 5 }, el("div", { class: "editrow" },
+    desc, amount, cat,
+    el("label", { class: "chk" }, apply, " Aplicar também aos lançamentos já gerados (não pagos, do mês atual em diante)"),
+    el("div", { class: "actions" }, save, cancel))));
+}
+async function saveRec(r, p, apply) {
+  if (!p.desc) return note("r-msg", "Informe o título.", "err");
+  if (!(p.amount > 0)) return note("r-msg", "Informe um valor maior que zero.", "err");
+  note("r-msg", "Salvando…");
+  const nowYm = stamp().slice(0, 7);
+  const list = apply ? txs.filter(t => t.recId === r.id && !t.skipped && !t.paid && t.ym >= nowYm) : [];
+  const jobs = list.map(t => () => store.update(t.id, { amount: p.amount, category: p.category, desc: p.desc }));
+  try {
+    await store.updateRec(r.id, p);                  // meses ainda não gerados já usam os novos valores
+    for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
+    editingRec = null;
+    note("r-msg", apply ? `Fixo atualizado, com ${list.length} lançamento(s) já gerado(s) ajustado(s).` : "Fixo atualizado. Lançamentos já gerados não foram alterados.", "okk");
+    renderFixos();
+  } catch (err) { note("r-msg", "Falha ao salvar: " + (err && err.message || err), "err"); }
+}
 function renderDados() {
   const n = txs.filter(t => !t.skipped).length;
   $("counts").textContent = loaded ? `${n} lançamentos · ${Object.keys(budgets).length} metas · ${recs.length} fixos · ${customCats.length} categorias` + (fresh ? "" : " (ainda sincronizando…)") : "carregando…";

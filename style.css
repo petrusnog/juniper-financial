@@ -99,3 +99,8 @@ pre{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radiu
 .actions button{max-width:100%}
 .catsel{width:auto;max-width:150px;padding:3px 6px;font-size:12px}
 td .actions{margin:0;flex-wrap:nowrap}td .actions input{min-width:0}
+.editrow{display:grid;grid-template-columns:minmax(0,1fr) 120px 160px;gap:8px;align-items:center;padding:6px 0}
+.editrow .chk{grid-column:1/-1;display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.editrow .chk input{width:auto}
+.editrow .actions{grid-column:1/-1;margin:0}
+@media(max-width:700px){.editrow{grid-template-columns:1fr 1fr}.editrow input:first-child{grid-column:1/-1}}

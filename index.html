@@ -86,7 +86,7 @@
           <select id="r-cat" aria-label="Categoria"></select>
           <button class="full" type="submit">Cadastrar fixo</button>
         </form>
-        <p class="hint">Cada fixo é lançado automaticamente nos meses a partir de quando você o cadastra. Marque como pago na aba Mês.</p>
+        <p class="hint">Cada fixo é lançado automaticamente nos meses a partir de quando você o cadastra. Marque como pago na aba Mês. Use ✎ para editar o título, a categoria e o valor de um fixo (o tipo e o dia não mudam: para isso, exclua e cadastre de novo). Por padrão a mudança vale também para os lançamentos já gerados que ainda não foram pagos, do mês atual em diante; meses anteriores e lançamentos pagos não mudam.</p>
       </div>
       <div class="card">
         <h2 class="sec">Fixos cadastrados</h2>
@@ -97,6 +97,7 @@
           </table>
         </div>
         <div class="empty" id="recs-empty" hidden>Nenhum fixo cadastrado.</div>
+        <div id="r-msg" class="note" hidden></div>
       </div>
     </div>
   </section>
