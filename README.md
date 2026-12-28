@@ -19,7 +19,7 @@ Também funciona abrindo `index.html` direto no navegador. Sem o banco do artefa
 ## Funcionalidades
 
 - **Mês:** KPIs (receitas, despesas, saldo, a pagar/a receber), novo lançamento, tabela do mês, gastos por categoria com meta editável (amarelo a 80%, vermelho acima da meta).
-- **Categorias:** além das padrão, cadastre categorias próprias de despesa e receita (1 a 30 caracteres: letras, números, espaço, hífen e sublinhado). Elas aparecem nos formulários, nas metas e na importação de extrato. Excluir não altera lançamentos já feitos. Renomear ainda não é suportado.
+- **Categorias:** além das padrão, cadastre categorias próprias de despesa e receita (1 a 30 caracteres: letras, números, espaço, hífen e sublinhado). Elas aparecem nos formulários, nas metas e na importação de extrato. Renomear atualiza em cascata os lançamentos, fixos e a meta que usam o nome; excluir não altera lançamentos já feitos. As categorias padrão não podem ser renomeadas. Na aba Mês, a categoria de cada lançamento pode ser trocada pela lista na própria linha.
 - **Fixos:** cadastro de despesas/receitas recorrentes (descrição, valor, categoria, dia). O lançamento do mês é criado ao abrir o mês, uma vez por fixo e por mês (id determinístico `r_<fixo>_<AAAA-MM>`). Cada um pode ser marcado como pago/recebido, ter o valor ajustado só naquele mês ou ser excluído só naquele mês.
 - **Dados:** importar extrato bancário (CSV ou OFX, com mapeamento de colunas, prévia e sem duplicar ao reimportar), exportar JSON (base completa), exportar CSV (lançamentos, abre em planilha), copiar JSON e importar backup JSON (mescla por id, nada é apagado).
 
@@ -47,7 +47,7 @@ Valores em **centavos** (inteiros). `recId`, `ym`, `paid` e `skipped` só aparec
 ## Migrar para outro backend (ex.: VPC)
 
 Todo acesso a dados passa pelo bloco `storage` de `app.js`, com a interface:
-`watch(cb)`, `add`, `put`, `update`, `remove`, `setBudget`, `addRec`, `removeRec`, `addCat`, `removeCat`, `restore`. `cb(transactions, budgets, recurring, categories, fresh)` é chamado a cada mudança. Para usar uma API própria, implemente essa interface com `fetch` e retorne-a no lugar de `localStore()`. Para levar os dados, exporte o JSON e importe no novo backend com `restore`.
+`watch(cb)`, `add`, `put`, `update`, `remove`, `setBudget`, `addRec`, `removeRec`, `addCat`, `updateCat`, `removeCat`, `updateRec`, `restore`. `cb(transactions, budgets, recurring, categories, fresh)` é chamado a cada mudança. Para usar uma API própria, implemente essa interface com `fetch` e retorne-a no lugar de `localStore()`. Para levar os dados, exporte o JSON e importe no novo backend com `restore`.
 
 ## Hospedagem como artefato Claude
 

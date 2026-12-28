@@ -97,3 +97,5 @@ pre{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radiu
 .maps input[type=checkbox]{width:auto}
 .stack,.card,.maps label,.maps select{min-width:0}
 .actions button{max-width:100%}
+.catsel{width:auto;max-width:150px;padding:3px 6px;font-size:12px}
+td .actions{margin:0;flex-wrap:nowrap}td .actions input{min-width:0}

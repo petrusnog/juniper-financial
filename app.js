@@ -2,7 +2,7 @@
 /* juniper-financial — finanças pessoais. JS puro, sem build.
    Armazenamento: banco do artefato Claude (se existir) ou localStorage do navegador.
    Para migrar para outro backend (ex.: VPC), troque só o bloco "storage" por uma implementação
-   da mesma interface (watch, add, put, update, remove, setBudget, addRec, removeRec, restore, addCat, removeCat). */
+   da mesma interface (watch, add, put, update, remove, setBudget, addRec, removeRec, restore, addCat, updateCat, removeCat, updateRec). */
 
 const APP = "juniper-financial", SCHEMA = 1;
 const EXP = ["Moradia", "Mercado", "Transporte", "Saúde", "Lazer", "Educação", "Assinaturas", "Outros"];
@@ -57,7 +57,9 @@ function localStore() {
     addRec(r) { mut(d => { d.r.push({ ...r, id: uid("r") }); }); },
     removeRec(id) { mut(d => { d.r = d.r.filter(x => x.id !== id); }); },
     addCat(c) { mut(d => { d.c.push({ ...c, id: uid("c") }); }); },
+    updateCat(id, p) { mut(d => { const x = d.c.find(x => x.id === id); if (x) Object.assign(x, p); }); },
     removeCat(id) { mut(d => { d.c = d.c.filter(x => x.id !== id); }); },
+    updateRec(id, p) { mut(d => { const x = d.r.find(x => x.id === id); if (x) Object.assign(x, p); }); },
     restore({ tx, b, r, c }) { mut(d => { merge(d.tx, tx); merge(d.r, r); merge(d.c, c || []); Object.assign(d.b, b); }); }
   };
 }
@@ -90,7 +92,9 @@ async function dbStore() {
     addRec(r) { return rc.doc(uid("r")).set(r); },
     removeRec(id) { return rc.doc(id).delete(); },
     addCat(c) { return cc.doc(uid("c")).set(c); },
+    updateCat(id, p) { return cc.doc(id).update(p); },
     removeCat(id) { return cc.doc(id).delete(); },
+    updateRec(id, p) { return rc.doc(id).update(p); },
     async restore({ tx, b, r, c }) {
       const jobs = [
         ...tx.map(t => () => txc.doc(t.id).set(body(t))),
@@ -145,7 +149,13 @@ function renderMes() {
     tr.append(el("td", {}, t.date.slice(8, 10) + "/" + t.date.slice(5, 7)));
     const d = el("td", { class: "ellip", title: t.desc || t.category }, t.desc || t.category);
     if (t.recId) d.prepend(el("span", { class: "pill info" }, "fixo"), " ");
-    tr.append(d, el("td", {}, t.category));
+    const cs = el("select", { class: "catsel", title: "Alterar a categoria deste lançamento" });
+    cs.setAttribute("aria-label", "Categoria");
+    const opts = catList(t.type); if (!opts.includes(t.category)) opts.push(t.category);
+    opts.forEach(c => cs.append(el("option", {}, c)));
+    cs.value = t.category;
+    cs.onchange = () => store.update(t.id, { category: cs.value });
+    tr.append(d, el("td", {}, cs));
     const vtd = el("td", { class: "num" });
     const stat = el("td");
     if (t.recId) {
@@ -482,7 +492,9 @@ $("bk-ok").onclick = async () => {
 };
 
 /* ====================== categorias ====================== */
+let editingCat = null;
 function renderCategorias() {
+  if (editingCat && document.activeElement && document.activeElement.id === "c-edit") return;   // não recria o campo em edição
   const used = {};
   txs.filter(t => !t.skipped).forEach(t => { const k = t.type + "|" + t.category; used[k] = (used[k] || 0) + 1; });
   [["expense", "cat-exp", EXP], ["income", "cat-inc", INC]].forEach(([type, id, defs]) => {
@@ -490,17 +502,48 @@ function renderCategorias() {
     catList(type).forEach(name => {
       const custom = defs.includes(name) ? null : customCats.find(c => c.type === type && c.name === name);
       const n = used[type + "|" + name] || 0;
-      let x = "";
+      if (custom && editingCat === custom.id) {
+        const inp = el("input", { id: "c-edit", value: name, maxlength: "30" });
+        inp.setAttribute("aria-label", "Novo nome");
+        const save = el("button", {}, "Salvar"), cancel = el("button", { class: "ghost" }, "Cancelar");
+        save.onclick = () => doRename(custom, inp.value);
+        cancel.onclick = () => { editingCat = null; note("c-msg", ""); renderCategorias(); };
+        inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save.click(); } else if (e.key === "Escape") cancel.click(); };
+        B.append(el("tr", {}, el("td", { colSpan: 3 }, el("div", { class: "actions" }, inp, save, cancel))));
+        setTimeout(() => { inp.focus(); inp.select(); }, 0);
+        return;
+      }
+      const acts = el("td", { class: "num" });
       if (custom) {
-        x = el("button", { class: "x", title: "Excluir categoria", "aria-label": "Excluir " + name }, "✕");
+        const ed = el("button", { class: "x", title: "Renomear", "aria-label": "Renomear " + name }, "✎");
+        ed.onclick = () => { editingCat = custom.id; note("c-msg", ""); renderCategorias(); };
+        const x = el("button", { class: "x", title: "Excluir categoria", "aria-label": "Excluir " + name }, "✕");
         x.onclick = async () => {
           await store.removeCat(custom.id);
           note("c-msg", n === 1 ? "Categoria excluída. O lançamento que a usava mantém o nome." : n ? `Categoria excluída. Os ${n} lançamentos que a usavam mantêm o nome.` : "Categoria excluída.", "okk");
         };
+        acts.append(ed, x);
       }
-      B.append(el("tr", {}, el("td", {}, name + " ", custom ? "" : el("span", { class: "pill" }, "padrão")), el("td", { class: "num" }, String(n)), el("td", {}, x)));
+      B.append(el("tr", {}, el("td", {}, name + " ", custom ? "" : el("span", { class: "pill" }, "padrão")), el("td", { class: "num" }, String(n)), acts));
     });
   });
+}
+async function doRename(c, raw) {
+  const name = raw.trim().replace(/\s+/g, " "), old = c.name;
+  if (name === old) { editingCat = null; note("c-msg", ""); return renderCategorias(); }
+  if (!NAME.test(name)) return note("c-msg", "Use de 1 a 30 caracteres: letras, números, espaço, hífen ou sublinhado.", "err");
+  if (catList(c.type).some(x => x !== old && norm(x) === norm(name))) return note("c-msg", "Já existe uma categoria com esse nome.", "err");
+  note("c-msg", "Renomeando…");
+  const tl = txs.filter(t => t.type === c.type && t.category === old), rl = recs.filter(r => r.type === c.type && r.category === old);
+  const jobs = [...tl.map(t => () => store.update(t.id, { category: name })), ...rl.map(r => () => store.updateRec(r.id, { category: name }))];
+  if (c.type === "expense" && budgets[old]) { const v = budgets[old]; jobs.push(() => store.setBudget(name, v), () => store.setBudget(old, 0)); }
+  try {
+    for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(j => j()));
+    await store.updateCat(c.id, { name });
+    editingCat = null;
+    note("c-msg", `Categoria renomeada para “${name}”: ${tl.length} lançamentos e ${rl.length} fixos atualizados.`, "okk");
+    renderCategorias();
+  } catch (err) { note("c-msg", "Falha ao renomear: " + (err && err.message || err), "err"); }
 }
 $("cf").onsubmit = async e => {
   e.preventDefault();
