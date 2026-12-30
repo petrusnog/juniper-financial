@@ -1,0 +1,35 @@
+# The backend next to Juniper, on its private network. See docs/SERVIDOR.md.
+name: juniper-financial
+
+services:
+  financial:
+    build: .
+    image: juniper-financial:local
+    restart: unless-stopped
+    init: true
+    ports:
+      # The page, for your devices. Never 0.0.0.0: on the VPS use the Tailscale address.
+      - "${TAILSCALE_IP:-127.0.0.1}:8770:8000"
+    environment:
+      FIN_UI_PASSWORD_FILE: /run/secrets/ui_password
+      FIN_MCP_TOKEN_FILE: /run/secrets/mcp_token
+      # Names accepted in the Host header: the service name (Juniper) and your tailnet address.
+      FIN_ALLOWED_HOSTS: ${FIN_ALLOWED_HOSTS:-financial,localhost,127.0.0.1}
+    volumes:
+      - financial-data:/data
+      - ./secrets/ui_password:/run/secrets/ui_password:ro
+      - ./secrets/mcp_token:/run/secrets/mcp_token:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  financial-data:
+
+networks:
+  default:
+    # The network of Juniper's production compose, so the brain reaches http://financial:8000/mcp.
+    name: ${JUNIPER_NETWORK:-juniper-prod_default}
+    external: true

@@ -115,6 +115,42 @@ async function dbStore() {
   };
 }
 
+/* Backend próprio (pasta finserver/): usado quando é ele que serve a página. */
+function apiStore() {
+  let cb = null, last = "", queue = Promise.resolve();
+  const emit = d => {
+    const text = JSON.stringify(d);
+    if (text === last) return;                  // nada mudou: não redesenha por cima de quem digita
+    last = text;
+    cb && cb(d.tx, d.b, d.r, d.c, d.p, true);
+  };
+  const call = async (url, options) => {
+    const res = await fetch(url, options);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) throw new Error((data && data.error) || "erro " + res.status);
+    return data;
+  };
+  const failed = err => { $("status").textContent = "falha no servidor: " + err.message; };
+  const ok = () => { $("status").textContent = api.label; };
+  // Uma chamada de cada vez, na ordem em que foram pedidas.
+  const chain = job => { const run = queue.then(job); queue = run.catch(() => {}); return run.then(v => { ok(); return v; }, err => { failed(err); throw err; }); };
+  const op = (name, ...args) => chain(async () => emit(await call("api/op", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: name, args }) })));
+  const refresh = () => chain(async () => emit(await call("api/state"))).catch(() => {});
+  const api = {
+    kind: "api", label: "salvo no seu servidor",
+    where: "Os dados estão no banco do seu servidor. A Juniper lê e altera a mesma base. Exporte um backup JSON se quiser guardar uma cópia.",
+    watch(f) {
+      cb = f; refresh();
+      setInterval(refresh, 15000);
+      addEventListener("focus", refresh);        // mudanças feitas pela Juniper aparecem ao voltar
+    }
+  };
+  ["add", "put", "update", "remove", "setBudget", "addRec", "removeRec", "addCat", "updateCat", "removeCat", "updateRec", "putPlan", "updatePlan", "removePlan"]
+    .forEach(name => { api[name] = (...args) => op(name, ...args); });
+  api.restore = payload => op("restore", { tx: payload.tx, b: payload.b, r: payload.r, c: payload.c || [], p: payload.p || [] });
+  return api;
+}
+
 /* ====================== fixos: gera os lançamentos do mês aberto ====================== */
 function generate() {
   if (!store || !fresh) return;
@@ -801,7 +837,8 @@ fillCats($("cat"), "expense"); fillCats($("r-cat"), "expense");
 route(); render();
 (async () => {
   let s = null;
-  try { s = await Promise.race([dbStore(), new Promise(r => setTimeout(() => r(null), 10000))]); } catch (e) {}
+  if (document.querySelector('meta[name="fin-backend"][content="api"]')) s = apiStore();   // sem cair para o localStorage
+  else { try { s = await Promise.race([dbStore(), new Promise(r => setTimeout(() => r(null), 10000))]); } catch (e) {} }
   store = s || localStore();
   $("status").textContent = store.label;
   store.watch((t, b, r, c, p, f) => { txs = t; budgets = b; recs = r; customCats = c; plans = p; fresh = f; loaded = true; render(); });
