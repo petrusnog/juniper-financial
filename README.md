@@ -8,6 +8,16 @@ JS puro, sem build e sem dependências: `index.html`, `style.css`, `app.js`.
 
 Guia passo a passo para um VPS Contabo (Caddy + HTTPS + senha): [docs/DEPLOY-CONTABO.md](docs/DEPLOY-CONTABO.md).
 
+## Modo servidor e integração com a Juniper
+
+Um backend opcional em Python (`finserver/`) guarda os dados em SQLite, serve a mesma tela e expõe
+um servidor MCP, por onde a [Juniper](https://github.com/petrusnog/juniper) consulta e lança.
+Guia: [docs/SERVIDOR.md](docs/SERVIDOR.md). Testes:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]" && .venv/bin/pytest
+```
+
 ## Rodar localmente
 
 ```bash

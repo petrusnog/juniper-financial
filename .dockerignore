@@ -1,0 +1,6 @@
+*
+!pyproject.toml
+!finserver/**/*.py
+!index.html
+!style.css
+!app.js
